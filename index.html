@@ -1288,6 +1288,32 @@
       white-space: nowrap;
     }
 
+    .payroll-masters-profit-negative {
+      color: var(--loss);
+      font-weight: 600;
+    }
+
+    .payroll-masters-hint {
+      margin-top: 10px;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+
+    .economics-analytics-section {
+      margin-bottom: 16px;
+    }
+
+    .economics-analytics-section h3 {
+      font-size: 0.95rem;
+      font-weight: 600;
+      margin: 16px 0 10px;
+    }
+
+    .economics-analytics-table-wrap {
+      overflow-x: auto;
+      margin-bottom: 8px;
+    }
+
     .payroll-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -1938,6 +1964,40 @@
       </div>
     </div>
 
+    <div class="card economics-analytics-section" id="economics-analytics-card">
+      <div class="card-title">Чистая прибыль по процедурам и мастерам</div>
+      <p class="section-hint">Ориентировочная аналитика за выбранный месяц. «Факт после ЗП» = выручка − выплата мастеру. «Чистая прибыль по экономике» считается по справочнику экономики процедур для акций.</p>
+      <div id="economics-analytics-warnings"></div>
+      <div id="economics-analytics-summary"></div>
+      <div class="promo-filters economics-analytics-filters">
+        <div class="field">
+          <label for="economics-analytics-search">Поиск</label>
+          <input type="text" id="economics-analytics-search" placeholder="Мастер или процедура">
+        </div>
+        <div class="field">
+          <label for="economics-analytics-master-filter">Мастер</label>
+          <select id="economics-analytics-master-filter" class="directory-role-select"></select>
+        </div>
+        <div class="field">
+          <label for="economics-analytics-group-filter">Группа</label>
+          <select id="economics-analytics-group-filter" class="directory-role-select"></select>
+        </div>
+        <div class="field">
+          <label for="economics-analytics-mode-filter">Показать</label>
+          <select id="economics-analytics-mode-filter" class="directory-role-select">
+            <option value="all">Все</option>
+            <option value="with_profit">Только процедуры с чистой прибылью</option>
+            <option value="missing_economics">Только процедуры без экономики</option>
+            <option value="zero_revenue">Только процедуры с нулевой выручкой</option>
+          </select>
+        </div>
+      </div>
+      <h3>По мастерам</h3>
+      <div id="economics-analytics-masters"></div>
+      <h3>По процедурам</h3>
+      <div id="economics-analytics-procedures"></div>
+    </div>
+
     <div class="analytics-section">
       <!-- Ключевые месяцы -->
       <div class="card">
@@ -2017,6 +2077,7 @@
         <div id="payroll-masters-warnings"></div>
         <div class="payroll-masters-summary" id="payroll-masters-summary"></div>
         <div id="payroll-masters-content"></div>
+        <p class="payroll-masters-hint">Прибыль после ЗП = выручка мастера по процедурам − начисления мастеру. Расходные материалы и менеджер здесь не учитываются.</p>
       </div>
 
       <div class="payroll-grid">
@@ -3871,10 +3932,377 @@
     }
 
     function renderAnalytics() {
+      renderProcedureEconomicsAnalytics(getSelectedMonth());
       renderKeyMonths();
       renderArchive();
       renderDynamicsTable();
       renderBarCharts();
+    }
+
+    // ─── Аналитика чистой прибыли по процедурам ───────────────────
+
+    let economicsAnalyticsFilters = {
+      search: '',
+      master: '',
+      group: '',
+      mode: 'all'
+    };
+    let economicsAnalyticsFiltersInitialized = false;
+
+    function findPromoEconomicsByProcedureName(procedureName) {
+      const key = normalizeDirectoryName(procedureName);
+      if (!key) return null;
+      return promoProcedureEconomics.find(e => normalizeDirectoryName(e.procedureName) === key) || null;
+    }
+
+    function getEconomicsProfitRuleLabel(entry) {
+      if (!entry) return 'нет в справочнике';
+      if (entry.profitMode === 'fixed') return 'фикс';
+      if (entry.profitPercent === 50) return '50%';
+      if (entry.profitPercent === 40) return '40%';
+      return entry.profitPercent + '%';
+    }
+
+    function calculateEstimatedCleanProfitByEconomics(serviceRevenue, economicsEntry) {
+      const revenue = parsePayrollServiceRevenue(serviceRevenue);
+      if (revenue <= 0) {
+        return {
+          value: 0,
+          ruleLabel: economicsEntry ? getEconomicsProfitRuleLabel(economicsEntry) : 'нет в справочнике',
+          needsReview: false
+        };
+      }
+      if (!economicsEntry) {
+        return { value: 0, ruleLabel: 'нет в справочнике', needsReview: false };
+      }
+      if (economicsEntry.profitMode === 'percent') {
+        return {
+          value: revenue * (economicsEntry.profitPercent || 0) / 100,
+          ruleLabel: getEconomicsProfitRuleLabel(economicsEntry),
+          needsReview: false
+        };
+      }
+      if (!economicsEntry.basePrice || economicsEntry.basePrice <= 0) {
+        return {
+          value: 0,
+          ruleLabel: getEconomicsProfitRuleLabel(economicsEntry),
+          needsReview: true
+        };
+      }
+      return {
+        value: revenue / economicsEntry.basePrice * (economicsEntry.fixedProfit || 0),
+        ruleLabel: getEconomicsProfitRuleLabel(economicsEntry),
+        needsReview: false
+      };
+    }
+
+    function formatEconomicsMarginPercent(revenueTotal, profitTotal) {
+      if (!revenueTotal || revenueTotal <= 0) return 'не рассчитывается';
+      return formatPayrollSharePercent(profitTotal / revenueTotal * 100);
+    }
+
+    function matchesEconomicsAnalyticsFilter(row, filters) {
+      if (filters.search) {
+        const q = normalizeDirectoryName(filters.search);
+        const inMaster = normalizeDirectoryName(row.master).includes(q);
+        const inProcedure = normalizeDirectoryName(row.procedure).includes(q);
+        if (!inMaster && !inProcedure) return false;
+      }
+      if (filters.master && row.master !== filters.master) return false;
+      if (filters.group && row.group !== filters.group) return false;
+      switch (filters.mode) {
+        case 'with_profit': return row.economicsCleanProfit > 0;
+        case 'missing_economics': return row.missingEconomics;
+        case 'zero_revenue': return row.zeroRevenue;
+        default: return true;
+      }
+    }
+
+    function calculateProcedureEconomicsAnalytics(monthKey, filters) {
+      const allMonthRows = payrollServiceEntries
+        .filter(e => getMonthKey(e.date) === monthKey)
+        .map(entry => {
+          const serviceRevenue = parsePayrollServiceRevenue(entry.serviceRevenue);
+          const payout = parsePayrollMasterPayout(entry.masterPayout);
+          const procedure = (entry.procedure || '').trim();
+          const economics = findPromoEconomicsByProcedureName(procedure);
+          const economicsResult = calculateEstimatedCleanProfitByEconomics(serviceRevenue, economics);
+          return {
+            master: normalizePayrollMasterName(entry.master),
+            procedure,
+            group: economics?.group || '',
+            serviceRevenue,
+            masterPayout: payout.value,
+            factProfitAfterSalary: serviceRevenue - payout.value,
+            economicsCleanProfit: economicsResult.value,
+            missingEconomics: !economics,
+            zeroRevenue: serviceRevenue === 0,
+            zeroRevenueWithPayout: serviceRevenue === 0 && payout.value > 0,
+            needsReview: economicsResult.needsReview,
+            ruleLabel: economicsResult.ruleLabel
+          };
+        });
+
+      const rows = allMonthRows.filter(row => matchesEconomicsAnalyticsFilter(row, filters));
+
+      const summaryAll = {
+        totalServiceRevenue: allMonthRows.reduce((sum, row) => sum + row.serviceRevenue, 0),
+        totalMasterPayout: allMonthRows.reduce((sum, row) => sum + row.masterPayout, 0),
+        totalFactProfitAfterSalary: allMonthRows.reduce((sum, row) => sum + row.factProfitAfterSalary, 0),
+        totalEconomicsCleanProfit: allMonthRows.reduce((sum, row) => sum + row.economicsCleanProfit, 0),
+        missingEconomicsCount: allMonthRows.filter(row => row.missingEconomics).length,
+        zeroRevenueCount: allMonthRows.filter(row => row.zeroRevenue).length,
+        hasZeroRevenueWithPayout: allMonthRows.some(row => row.zeroRevenueWithPayout),
+        hasMissingEconomics: allMonthRows.some(row => row.missingEconomics)
+      };
+
+      const masterGroups = new Map();
+      rows.forEach(row => {
+        if (!masterGroups.has(row.master)) {
+          masterGroups.set(row.master, {
+            master: row.master,
+            proceduresCount: 0,
+            serviceRevenueTotal: 0,
+            masterPayoutTotal: 0,
+            factProfitAfterSalary: 0,
+            economicsCleanProfitTotal: 0
+          });
+        }
+        const group = masterGroups.get(row.master);
+        group.proceduresCount += 1;
+        group.serviceRevenueTotal += row.serviceRevenue;
+        group.masterPayoutTotal += row.masterPayout;
+        group.factProfitAfterSalary += row.factProfitAfterSalary;
+        group.economicsCleanProfitTotal += row.economicsCleanProfit;
+      });
+
+      const masters = Array.from(masterGroups.values()).map(group => ({
+        ...group,
+        averageEconomicsCleanProfit: group.proceduresCount > 0
+          ? group.economicsCleanProfitTotal / group.proceduresCount
+          : 0,
+        economicsMarginPercent: group.serviceRevenueTotal > 0
+          ? group.economicsCleanProfitTotal / group.serviceRevenueTotal * 100
+          : 0
+      })).sort((a, b) =>
+        b.economicsCleanProfitTotal - a.economicsCleanProfitTotal ||
+        a.master.localeCompare(b.master, 'ru')
+      );
+
+      const procedureGroups = new Map();
+      rows.forEach(row => {
+        const key = normalizeDirectoryName(row.procedure) || row.procedure;
+        if (!procedureGroups.has(key)) {
+          procedureGroups.set(key, {
+            procedure: row.procedure,
+            group: row.group,
+            count: 0,
+            serviceRevenueTotal: 0,
+            masterPayoutTotal: 0,
+            factProfitAfterSalary: 0,
+            economicsCleanProfitTotal: 0,
+            ruleLabel: row.ruleLabel,
+            missingEconomics: row.missingEconomics
+          });
+        }
+        const group = procedureGroups.get(key);
+        group.count += 1;
+        group.serviceRevenueTotal += row.serviceRevenue;
+        group.masterPayoutTotal += row.masterPayout;
+        group.factProfitAfterSalary += row.factProfitAfterSalary;
+        group.economicsCleanProfitTotal += row.economicsCleanProfit;
+        if (row.missingEconomics) group.missingEconomics = true;
+      });
+
+      const procedures = Array.from(procedureGroups.values()).map(group => ({
+        ...group,
+        marginPercent: group.serviceRevenueTotal > 0
+          ? group.economicsCleanProfitTotal / group.serviceRevenueTotal * 100
+          : 0
+      })).sort((a, b) =>
+        b.economicsCleanProfitTotal - a.economicsCleanProfitTotal ||
+        a.procedure.localeCompare(b.procedure, 'ru')
+      );
+
+      const filterOptions = {
+        masters: [...new Set(allMonthRows.map(row => row.master))].sort((a, b) => a.localeCompare(b, 'ru')),
+        groups: [...new Set(allMonthRows.map(row => row.group).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru'))
+      };
+
+      return {
+        empty: allMonthRows.length === 0,
+        summaryAll,
+        masters,
+        procedures,
+        filterOptions
+      };
+    }
+
+    function renderEconomicsAnalyticsTable(containerId, headers, rowsHtml, emptyText) {
+      const container = document.getElementById(containerId);
+      if (!container) return;
+      if (!rowsHtml) {
+        container.innerHTML = `<div class="payroll-empty">${escapeHtml(emptyText)}</div>`;
+        return;
+      }
+      container.innerHTML = `
+        <div class="economics-analytics-table-wrap">
+          <table class="payroll-table">
+            <thead><tr>${headers}</tr></thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    function renderProcedureEconomicsAnalytics(monthKey) {
+      const warningsEl = document.getElementById('economics-analytics-warnings');
+      const summaryEl = document.getElementById('economics-analytics-summary');
+      const mastersEl = document.getElementById('economics-analytics-masters');
+      const proceduresEl = document.getElementById('economics-analytics-procedures');
+      const masterFilter = document.getElementById('economics-analytics-master-filter');
+      const groupFilter = document.getElementById('economics-analytics-group-filter');
+      if (!warningsEl || !summaryEl || !mastersEl || !proceduresEl) return;
+
+      const data = calculateProcedureEconomicsAnalytics(monthKey, economicsAnalyticsFilters);
+      const warnings = [];
+
+      if (data.summaryAll.hasMissingEconomics) {
+        warnings.push('Есть процедуры, которых нет в справочнике экономики. Чистая прибыль по ним не рассчитана.');
+      }
+      if (data.summaryAll.hasZeroRevenueWithPayout) {
+        warnings.push('Есть процедуры с нулевой выручкой и выплатой мастеру. Это может быть предоплаченный курс. В текущем месяце они уменьшают операционную прибыль, но не дают выручку.');
+      }
+
+      warningsEl.innerHTML = warnings.map(text =>
+        `<div class="payroll-masters-warning">${escapeHtml(text)}</div>`
+      ).join('');
+
+      if (masterFilter) {
+        masterFilter.innerHTML = '<option value="">Все мастера</option>' +
+          data.filterOptions.masters.map(name =>
+            `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`
+          ).join('');
+        masterFilter.value = economicsAnalyticsFilters.master || '';
+      }
+
+      if (groupFilter) {
+        groupFilter.innerHTML = '<option value="">Все группы</option>' +
+          data.filterOptions.groups.map(group =>
+            `<option value="${escapeHtml(group)}">${escapeHtml(group)}</option>`
+          ).join('');
+        groupFilter.value = economicsAnalyticsFilters.group || '';
+      }
+
+      if (data.empty) {
+        summaryEl.innerHTML = '';
+        mastersEl.innerHTML = '<div class="payroll-empty">За выбранный месяц нет зарплатных строк процедур.</div>';
+        proceduresEl.innerHTML = '';
+        return;
+      }
+
+      const summary = data.summaryAll;
+      summaryEl.innerHTML = `
+        <div class="promo-stats-grid">
+          <div class="csv-preview-stat"><span class="label">Выручка по процедурам</span><span class="value">${formatMoney(summary.totalServiceRevenue)}</span></div>
+          <div class="csv-preview-stat"><span class="label">Начислено мастерам</span><span class="value">${formatMoney(summary.totalMasterPayout)}</span></div>
+          <div class="csv-preview-stat"><span class="label">Факт после ЗП</span><span class="value${summary.totalFactProfitAfterSalary < 0 ? ' payroll-masters-profit-negative' : ''}">${formatMoney(summary.totalFactProfitAfterSalary)}</span></div>
+          <div class="csv-preview-stat"><span class="label">Чистая прибыль по экономике</span><span class="value">${formatMoney(summary.totalEconomicsCleanProfit)}</span></div>
+          <div class="csv-preview-stat"><span class="label">Процедур без экономики</span><span class="value">${summary.missingEconomicsCount}</span></div>
+          <div class="csv-preview-stat"><span class="label">Процедур с нулевой выручкой</span><span class="value">${summary.zeroRevenueCount}</span></div>
+        </div>
+      `;
+
+      const masterRows = data.masters.map(group => {
+        const factClass = group.factProfitAfterSalary < 0 ? ' payroll-masters-profit-negative' : '';
+        return `
+          <tr>
+            <td>${escapeHtml(group.master)}</td>
+            <td class="num">${group.proceduresCount}</td>
+            <td class="num">${formatMoney(group.serviceRevenueTotal)}</td>
+            <td class="num">${formatMoney(group.masterPayoutTotal)}</td>
+            <td class="num${factClass}">${formatMoney(group.factProfitAfterSalary)}</td>
+            <td class="num">${formatMoney(group.economicsCleanProfitTotal)}</td>
+            <td class="num">${formatMoney(group.averageEconomicsCleanProfit)}</td>
+            <td class="num">${formatEconomicsMarginPercent(group.serviceRevenueTotal, group.economicsCleanProfitTotal)}</td>
+          </tr>
+        `;
+      }).join('');
+
+      renderEconomicsAnalyticsTable(
+        'economics-analytics-masters',
+        `
+          <th>Мастер</th>
+          <th class="num">Процедур</th>
+          <th class="num">Выручка</th>
+          <th class="num">Начислено мастеру</th>
+          <th class="num">Факт после ЗП</th>
+          <th class="num">Чистая прибыль по экономике</th>
+          <th class="num">Средняя чистая прибыль</th>
+          <th class="num">Рентабельность</th>
+        `,
+        masterRows,
+        'Нет данных по выбранным фильтрам.'
+      );
+
+      const procedureRows = data.procedures.map(group => {
+        const factClass = group.factProfitAfterSalary < 0 ? ' payroll-masters-profit-negative' : '';
+        return `
+          <tr>
+            <td>${escapeHtml(group.procedure)}</td>
+            <td>${escapeHtml(group.group || '—')}</td>
+            <td class="num">${group.count}</td>
+            <td class="num">${formatMoney(group.serviceRevenueTotal)}</td>
+            <td class="num">${formatMoney(group.masterPayoutTotal)}</td>
+            <td class="num${factClass}">${formatMoney(group.factProfitAfterSalary)}</td>
+            <td class="num">${formatMoney(group.economicsCleanProfitTotal)}</td>
+            <td>${escapeHtml(group.ruleLabel)}</td>
+            <td class="num">${formatEconomicsMarginPercent(group.serviceRevenueTotal, group.economicsCleanProfitTotal)}</td>
+          </tr>
+        `;
+      }).join('');
+
+      renderEconomicsAnalyticsTable(
+        'economics-analytics-procedures',
+        `
+          <th>Процедура</th>
+          <th>Группа</th>
+          <th class="num">Количество</th>
+          <th class="num">Выручка</th>
+          <th class="num">Начислено мастерам</th>
+          <th class="num">Факт после ЗП</th>
+          <th class="num">Чистая прибыль по экономике</th>
+          <th>Правило прибыли</th>
+          <th class="num">Рентабельность</th>
+        `,
+        procedureRows,
+        'Нет данных по выбранным фильтрам.'
+      );
+    }
+
+    function initEconomicsAnalytics() {
+      if (economicsAnalyticsFiltersInitialized) return;
+      economicsAnalyticsFiltersInitialized = true;
+
+      document.getElementById('economics-analytics-search')?.addEventListener('input', e => {
+        economicsAnalyticsFilters.search = e.target.value.trim();
+        renderProcedureEconomicsAnalytics(getSelectedMonth());
+      });
+
+      document.getElementById('economics-analytics-master-filter')?.addEventListener('change', e => {
+        economicsAnalyticsFilters.master = e.target.value;
+        renderProcedureEconomicsAnalytics(getSelectedMonth());
+      });
+
+      document.getElementById('economics-analytics-group-filter')?.addEventListener('change', e => {
+        economicsAnalyticsFilters.group = e.target.value;
+        renderProcedureEconomicsAnalytics(getSelectedMonth());
+      });
+
+      document.getElementById('economics-analytics-mode-filter')?.addEventListener('change', e => {
+        economicsAnalyticsFilters.mode = e.target.value || 'all';
+        renderProcedureEconomicsAnalytics(getSelectedMonth());
+      });
     }
 
     // ─── Экспорт / импорт ────────────────────────────────────────
@@ -4167,8 +4595,10 @@
 
       const totalMastersPayout = masters.reduce((sum, group) => sum + group.masterPayoutTotal, 0);
       const totalServiceRevenue = masters.reduce((sum, group) => sum + group.serviceRevenueTotal, 0);
+      const totalProfitAfterMasterPayout = totalServiceRevenue - totalMastersPayout;
 
       masters.forEach(group => {
+        group.profitAfterMasterPayout = group.serviceRevenueTotal - group.masterPayoutTotal;
         group.masterSharePercent = totalMastersPayout > 0
           ? group.masterPayoutTotal / totalMastersPayout * 100
           : 0;
@@ -4183,6 +4613,7 @@
         totalProcedures: entries.length,
         totalMastersPayout,
         totalServiceRevenue,
+        totalProfitAfterMasterPayout,
         hasEmptyMaster,
         hasInvalidPayout
       };
@@ -4206,7 +4637,7 @@
 
       return `
         <tr class="payroll-masters-detail">
-          <td colspan="7">
+          <td colspan="8">
             <div class="payroll-masters-detail-inner">
               <table class="payroll-masters-detail-table">
                 <thead>
@@ -4257,6 +4688,7 @@
           <div class="csv-preview-stat"><span class="label">Всего процедур</span><span class="value">${data.totalProcedures}</span></div>
           <div class="csv-preview-stat"><span class="label">Начислено мастерам</span><span class="value">${formatMoney(data.totalMastersPayout)}</span></div>
           <div class="csv-preview-stat"><span class="label">Выручка по услугам</span><span class="value">${formatMoney(data.totalServiceRevenue)}</span></div>
+          <div class="csv-preview-stat"><span class="label">Прибыль после ЗП</span><span class="value${data.totalProfitAfterMasterPayout < 0 ? ' payroll-masters-profit-negative' : ''}">${formatMoney(data.totalProfitAfterMasterPayout)}</span></div>
         </div>
       `;
 
@@ -4265,12 +4697,14 @@
         const isExpanded = mastersPayrollExpandedKeys.has(expandKey);
         const toggleLabel = isExpanded ? 'Скрыть детали' : 'Показать детали';
 
+        const profitClass = group.profitAfterMasterPayout < 0 ? ' payroll-masters-profit-negative' : '';
         const mainRow = `
           <tr class="payroll-masters-row${isExpanded ? ' is-expanded' : ''}" data-expand-key="${escapeHtml(expandKey)}">
             <td>${escapeHtml(group.master)}</td>
             <td class="num">${group.proceduresCount}</td>
             <td class="num">${formatMoney(group.serviceRevenueTotal)}</td>
             <td class="num">${formatMoney(group.masterPayoutTotal)}</td>
+            <td class="num${profitClass}">${formatMoney(group.profitAfterMasterPayout)}</td>
             <td class="num">${formatMoney(group.averagePayout)}</td>
             <td class="num">${formatPayrollSharePercent(group.masterSharePercent)}</td>
             <td class="num">
@@ -4293,6 +4727,7 @@
                 <th class="num">Процедур</th>
                 <th class="num">Выручка по услугам</th>
                 <th class="num">Начислено мастеру</th>
+                <th class="num">Прибыль после ЗП</th>
                 <th class="num">Средняя выплата</th>
                 <th class="num">Доля в ФОТ</th>
                 <th></th>
@@ -6363,6 +6798,7 @@
       initDirectories();
       initPayrollAutocompletes();
       initPromoEconomics();
+      initEconomicsAnalytics();
 
       renderAll();
     }
