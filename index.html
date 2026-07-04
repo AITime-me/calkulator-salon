@@ -1212,6 +1212,82 @@
       font-size: 0.75rem;
     }
 
+    .payroll-masters-card {
+      margin-bottom: 16px;
+    }
+
+    .payroll-masters-warning {
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      font-size: 0.82rem;
+      margin-bottom: 10px;
+    }
+
+    .payroll-masters-summary {
+      margin-bottom: 14px;
+    }
+
+    .payroll-masters-table-wrap {
+      overflow-x: auto;
+    }
+
+    .payroll-masters-row {
+      cursor: pointer;
+    }
+
+    .payroll-masters-row.is-expanded {
+      background: var(--bg);
+    }
+
+    .payroll-masters-row.is-expanded td {
+      border-bottom-color: transparent;
+    }
+
+    .payroll-masters-detail td {
+      padding: 0;
+      background: var(--bg);
+    }
+
+    .payroll-masters-detail-inner {
+      padding: 4px 8px 12px 24px;
+    }
+
+    .payroll-masters-detail-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.78rem;
+    }
+
+    .payroll-masters-detail-table th,
+    .payroll-masters-detail-table td {
+      padding: 6px 8px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+    }
+
+    .payroll-masters-detail-table th {
+      font-weight: 600;
+      color: var(--text-muted);
+      font-size: 0.72rem;
+    }
+
+    .payroll-masters-detail-table tr:last-child td {
+      border-bottom: none;
+    }
+
+    .payroll-masters-detail-table td.num,
+    .payroll-masters-detail-table th.num {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .payroll-masters-detail-toggle {
+      font-size: 0.78rem;
+      white-space: nowrap;
+    }
+
     .payroll-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -1933,6 +2009,14 @@
           <div class="payroll-posted-badge" id="payroll-posted-badge"></div>
           <div class="hint payroll-posted-hint" id="payroll-posted-hint">Отмена фиксации удалит только расход ФОТ из операций. Зарплатные данные останутся.</div>
         </div>
+      </div>
+
+      <div class="card payroll-masters-card" id="payroll-masters-card">
+        <div class="card-title">Зарплата по мастерам</div>
+        <p class="section-hint">Расшифровка выплат мастерам по процедурам за выбранный месяц. Менеджер, уборка и косметика здесь не учитываются.</p>
+        <div id="payroll-masters-warnings"></div>
+        <div class="payroll-masters-summary" id="payroll-masters-summary"></div>
+        <div id="payroll-masters-content"></div>
       </div>
 
       <div class="payroll-grid">
@@ -3955,6 +4039,242 @@
       };
     }
 
+    let mastersPayrollExpandedKeys = new Set();
+
+    function normalizePayrollMasterName(name) {
+      const trimmed = (name || '').trim();
+      return trimmed || 'Без мастера';
+    }
+
+    function parsePayrollServiceRevenue(value) {
+      const num = Number(value);
+      if (value == null || value === '' || Number.isNaN(num) || num < 0) return 0;
+      return num;
+    }
+
+    function parsePayrollMasterPayout(value) {
+      const num = Number(value);
+      if (value == null || value === '' || Number.isNaN(num) || num < 0) {
+        return { value: 0, invalid: true };
+      }
+      return { value: num, invalid: false };
+    }
+
+    function formatPayrollSharePercent(value) {
+      return value.toFixed(1).replace('.', ',') + '%';
+    }
+
+    function calculateMastersPayrollBreakdown(monthKey) {
+      const entries = payrollServiceEntries.filter(e => getMonthKey(e.date) === monthKey);
+
+      if (!entries.length) {
+        return { empty: true };
+      }
+
+      const groups = new Map();
+      let hasEmptyMaster = false;
+      let hasInvalidPayout = false;
+
+      entries.forEach(entry => {
+        const masterRaw = (entry.master || '').trim();
+        if (!masterRaw) hasEmptyMaster = true;
+
+        const master = normalizePayrollMasterName(entry.master);
+        const payout = parsePayrollMasterPayout(entry.masterPayout);
+        if (payout.invalid) hasInvalidPayout = true;
+
+        if (!groups.has(master)) {
+          groups.set(master, {
+            master,
+            procedures: [],
+            proceduresCount: 0,
+            serviceRevenueTotal: 0,
+            masterPayoutTotal: 0
+          });
+        }
+
+        const group = groups.get(master);
+        const serviceRevenue = parsePayrollServiceRevenue(entry.serviceRevenue);
+        group.procedures.push({
+          date: entry.date,
+          procedure: entry.procedure || '',
+          serviceRevenue,
+          masterPayout: payout.value,
+          invalidPayout: payout.invalid
+        });
+        group.proceduresCount += 1;
+        group.serviceRevenueTotal += serviceRevenue;
+        group.masterPayoutTotal += payout.value;
+      });
+
+      const masters = Array.from(groups.values()).map(group => ({
+        ...group,
+        averagePayout: group.proceduresCount > 0 ? group.masterPayoutTotal / group.proceduresCount : 0,
+        procedures: group.procedures.sort((a, b) => b.date.localeCompare(a.date) || a.procedure.localeCompare(b.procedure, 'ru'))
+      }));
+
+      const totalMastersPayout = masters.reduce((sum, group) => sum + group.masterPayoutTotal, 0);
+      const totalServiceRevenue = masters.reduce((sum, group) => sum + group.serviceRevenueTotal, 0);
+
+      masters.forEach(group => {
+        group.masterSharePercent = totalMastersPayout > 0
+          ? group.masterPayoutTotal / totalMastersPayout * 100
+          : 0;
+      });
+
+      masters.sort((a, b) => b.masterPayoutTotal - a.masterPayoutTotal || a.master.localeCompare(b.master, 'ru'));
+
+      return {
+        empty: false,
+        masters,
+        totalMasters: masters.length,
+        totalProcedures: entries.length,
+        totalMastersPayout,
+        totalServiceRevenue,
+        hasEmptyMaster,
+        hasInvalidPayout
+      };
+    }
+
+    function getMastersPayrollExpandKey(monthKey, master) {
+      return monthKey + '::' + master;
+    }
+
+    function renderMastersPayrollDetailRows(procedures) {
+      if (!procedures.length) return '';
+
+      const rows = procedures.map(item => `
+        <tr>
+          <td>${formatDate(item.date)}</td>
+          <td>${escapeHtml(item.procedure)}</td>
+          <td class="num">${formatMoney(item.serviceRevenue)}</td>
+          <td class="num">${formatMoney(item.masterPayout)}${item.invalidPayout ? ' <span class="promo-meta-muted">(!)</span>' : ''}</td>
+        </tr>
+      `).join('');
+
+      return `
+        <tr class="payroll-masters-detail">
+          <td colspan="7">
+            <div class="payroll-masters-detail-inner">
+              <table class="payroll-masters-detail-table">
+                <thead>
+                  <tr>
+                    <th>Дата</th>
+                    <th>Процедура</th>
+                    <th class="num">Выручка</th>
+                    <th class="num">Выплата мастеру</th>
+                  </tr>
+                </thead>
+                <tbody>${rows}</tbody>
+              </table>
+            </div>
+          </td>
+        </tr>
+      `;
+    }
+
+    function renderMastersPayrollBreakdown(monthKey) {
+      const warningsEl = document.getElementById('payroll-masters-warnings');
+      const summaryEl = document.getElementById('payroll-masters-summary');
+      const contentEl = document.getElementById('payroll-masters-content');
+      if (!warningsEl || !summaryEl || !contentEl) return;
+
+      const data = calculateMastersPayrollBreakdown(monthKey);
+      const warnings = [];
+
+      if (data.hasEmptyMaster) {
+        warnings.push('Есть процедуры без указанного мастера. Они учтены в строке «Без мастера».');
+      }
+      if (data.hasInvalidPayout) {
+        warnings.push('Есть процедуры без корректной выплаты мастеру. Проверьте зарплатные строки.');
+      }
+
+      warningsEl.innerHTML = warnings.map(text =>
+        `<div class="payroll-masters-warning">${escapeHtml(text)}</div>`
+      ).join('');
+
+      if (data.empty) {
+        summaryEl.innerHTML = '';
+        contentEl.innerHTML = '<div class="payroll-empty">За выбранный месяц пока нет начислений мастерам.</div>';
+        return;
+      }
+
+      summaryEl.innerHTML = `
+        <div class="promo-stats-grid">
+          <div class="csv-preview-stat"><span class="label">Мастеров с начислениями</span><span class="value">${data.totalMasters}</span></div>
+          <div class="csv-preview-stat"><span class="label">Всего процедур</span><span class="value">${data.totalProcedures}</span></div>
+          <div class="csv-preview-stat"><span class="label">Начислено мастерам</span><span class="value">${formatMoney(data.totalMastersPayout)}</span></div>
+          <div class="csv-preview-stat"><span class="label">Выручка по услугам</span><span class="value">${formatMoney(data.totalServiceRevenue)}</span></div>
+        </div>
+      `;
+
+      const rows = data.masters.flatMap(group => {
+        const expandKey = getMastersPayrollExpandKey(monthKey, group.master);
+        const isExpanded = mastersPayrollExpandedKeys.has(expandKey);
+        const toggleLabel = isExpanded ? 'Скрыть детали' : 'Показать детали';
+
+        const mainRow = `
+          <tr class="payroll-masters-row${isExpanded ? ' is-expanded' : ''}" data-expand-key="${escapeHtml(expandKey)}">
+            <td>${escapeHtml(group.master)}</td>
+            <td class="num">${group.proceduresCount}</td>
+            <td class="num">${formatMoney(group.serviceRevenueTotal)}</td>
+            <td class="num">${formatMoney(group.masterPayoutTotal)}</td>
+            <td class="num">${formatMoney(group.averagePayout)}</td>
+            <td class="num">${formatPayrollSharePercent(group.masterSharePercent)}</td>
+            <td class="num">
+              <button type="button" class="btn-link payroll-masters-detail-toggle" data-expand-key="${escapeHtml(expandKey)}">${toggleLabel}</button>
+            </td>
+          </tr>
+        `;
+
+        return isExpanded
+          ? [mainRow, renderMastersPayrollDetailRows(group.procedures)]
+          : [mainRow];
+      }).join('');
+
+      contentEl.innerHTML = `
+        <div class="payroll-masters-table-wrap">
+          <table class="payroll-table payroll-masters-table">
+            <thead>
+              <tr>
+                <th>Мастер</th>
+                <th class="num">Процедур</th>
+                <th class="num">Выручка по услугам</th>
+                <th class="num">Начислено мастеру</th>
+                <th class="num">Средняя выплата</th>
+                <th class="num">Доля в ФОТ</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+      `;
+
+      const toggleMasterDetails = expandKey => {
+        if (mastersPayrollExpandedKeys.has(expandKey)) {
+          mastersPayrollExpandedKeys.delete(expandKey);
+        } else {
+          mastersPayrollExpandedKeys.add(expandKey);
+        }
+        renderMastersPayrollBreakdown(monthKey);
+      };
+
+      contentEl.querySelectorAll('.payroll-masters-row').forEach(row => {
+        row.addEventListener('click', event => {
+          if (event.target.closest('.payroll-masters-detail-toggle')) return;
+          toggleMasterDetails(row.dataset.expandKey);
+        });
+      });
+
+      contentEl.querySelectorAll('.payroll-masters-detail-toggle').forEach(btn => {
+        btn.addEventListener('click', event => {
+          event.stopPropagation();
+          toggleMasterDetails(btn.dataset.expandKey);
+        });
+      });
+    }
+
     function validatePayrollService(date, procedure, master, revenueStr, payoutStr) {
       const errors = { date: '', procedure: '', master: '', revenue: '', payout: '' };
       if (!date) errors.date = 'Укажите дату';
@@ -4093,6 +4413,7 @@
 
       updatePayrollPostedUi(monthKey, calc);
 
+      renderMastersPayrollBreakdown(monthKey);
       renderPayrollServiceList(monthKey);
       renderPayrollCosmeticsList(monthKey);
       refreshManagementViews();
