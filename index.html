@@ -1326,7 +1326,14 @@
 
     .collapsible-block {
       padding: 0;
-      overflow: hidden;
+    }
+
+    .collapsible-block.card {
+      padding: 0;
+    }
+
+    .collapsible-block.is-collapsed {
+      margin-bottom: 8px;
     }
 
     .collapsible-block > .collapsible-header {
@@ -1345,6 +1352,10 @@
       transition: background .15s;
     }
 
+    .collapsible-block.is-collapsed > .collapsible-header {
+      padding: 12px 18px;
+    }
+
     .collapsible-block > .collapsible-header:hover {
       background: var(--bg);
     }
@@ -1357,31 +1368,32 @@
     .collapsible-block > .collapsible-header .collapsible-chevron {
       font-size: 0.7rem;
       color: var(--text-muted);
-      transition: transform .3s ease;
+      transition: transform .2s ease;
       flex-shrink: 0;
     }
 
-    .collapsible-block:not(.is-expanded) > .collapsible-header .collapsible-chevron {
+    .collapsible-block.is-collapsed > .collapsible-header .collapsible-chevron {
       transform: rotate(-90deg);
     }
 
     .collapsible-block.is-expanded > .collapsible-header .collapsible-chevron {
-      transform: rotate(180deg);
+      transform: rotate(0deg);
     }
 
-    .collapsible-block > .collapsible-panel {
-      display: grid;
-      grid-template-rows: 0fr;
-      transition: grid-template-rows .3s ease;
-    }
-
-    .collapsible-block.is-expanded > .collapsible-panel {
-      grid-template-rows: 1fr;
+    .collapsible-block.is-expanded > .collapsible-header {
+      border-bottom: 1px solid var(--border);
     }
 
     .collapsible-block .collapsible-panel-inner {
-      overflow: hidden;
       padding: 0 18px 18px;
+    }
+
+    .collapsible-block.is-collapsed .collapsible-summary:empty {
+      display: none;
+    }
+
+    .collapsible-block > .collapsible-header .collapsible-summary:not(:empty)::before {
+      content: '— ';
     }
 
     .collapsible-block.nested-collapsible {
@@ -1391,8 +1403,21 @@
       background: color-mix(in srgb, var(--surface) 96%, var(--bg) 4%);
     }
 
+    .collapsible-block.nested-collapsible.is-collapsed {
+      margin-top: 8px;
+      border-color: color-mix(in srgb, var(--border) 70%, transparent);
+    }
+
     .collapsible-block.nested-collapsible > .collapsible-header {
       padding: 12px 14px;
+    }
+
+    .collapsible-block.nested-collapsible.is-collapsed > .collapsible-header {
+      border-bottom: none;
+    }
+
+    .collapsible-block.nested-collapsible.is-expanded > .collapsible-header {
+      border-bottom: 1px solid var(--border);
     }
 
     .collapsible-block.nested-collapsible .collapsible-panel-inner {
@@ -2042,7 +2067,7 @@
         </span>
         <span class="collapsible-chevron" aria-hidden="true">▼</span>
       </button>
-      <div class="collapsible-panel" id="analytics-breakdown-panel">
+      <div class="collapsible-panel" data-collapsible-panel id="analytics-breakdown-panel">
         <div class="collapsible-panel-inner">
           <div class="breakdown-grid">
             <div class="breakdown-block income-block">
@@ -2066,7 +2091,7 @@
         </span>
         <span class="collapsible-chevron" aria-hidden="true">▼</span>
       </button>
-      <div class="collapsible-panel" id="economics-analytics-panel">
+      <div class="collapsible-panel" data-collapsible-panel id="economics-analytics-panel">
         <div class="collapsible-panel-inner">
       <p class="section-hint">Ориентировочная аналитика за выбранный месяц. «Факт после ЗП» = выручка − выплата мастеру. «Чистая прибыль по экономике» считается по справочнику экономики процедур для акций.</p>
       <div id="economics-analytics-warnings"></div>
@@ -2102,7 +2127,7 @@
           </span>
           <span class="collapsible-chevron" aria-hidden="true">▼</span>
         </button>
-        <div class="collapsible-panel" id="economics-analytics-masters-panel">
+        <div class="collapsible-panel" data-collapsible-panel id="economics-analytics-masters-panel">
           <div class="collapsible-panel-inner">
             <div id="economics-analytics-masters"></div>
           </div>
@@ -2116,7 +2141,7 @@
           </span>
           <span class="collapsible-chevron" aria-hidden="true">▼</span>
         </button>
-        <div class="collapsible-panel" id="economics-analytics-procedures-panel">
+        <div class="collapsible-panel" data-collapsible-panel id="economics-analytics-procedures-panel">
           <div class="collapsible-panel-inner">
             <div id="economics-analytics-procedures"></div>
           </div>
@@ -2132,10 +2157,11 @@
         <button type="button" class="collapsible-header" data-collapsible-header aria-controls="analytics-key-months-panel">
           <span class="history-toggle-left">
             <span class="history-toggle-title">Ключевые месяцы</span>
+            <span class="history-count collapsible-summary" id="collapsible-summary-analyticsKeyMonths"></span>
           </span>
           <span class="collapsible-chevron" aria-hidden="true">▼</span>
         </button>
-        <div class="collapsible-panel" id="analytics-key-months-panel">
+        <div class="collapsible-panel" data-collapsible-panel id="analytics-key-months-panel">
           <div class="collapsible-panel-inner">
             <div class="key-months-grid" id="key-months-grid"></div>
             <div class="empty-state" id="key-months-empty" hidden>Нет данных для анализа. Добавьте операции.</div>
@@ -2148,10 +2174,11 @@
         <button type="button" class="collapsible-header" data-collapsible-header aria-controls="analytics-archive-panel">
           <span class="history-toggle-left">
             <span class="history-toggle-title">Архив месяцев</span>
+            <span class="history-count collapsible-summary" id="collapsible-summary-analyticsArchive"></span>
           </span>
           <span class="collapsible-chevron" aria-hidden="true">▼</span>
         </button>
-        <div class="collapsible-panel" id="analytics-archive-panel">
+        <div class="collapsible-panel" data-collapsible-panel id="analytics-archive-panel">
           <div class="collapsible-panel-inner">
             <p class="section-hint">Нажмите на месяц, чтобы переключиться.</p>
             <div class="archive-grid" id="archive-grid"></div>
@@ -2165,10 +2192,11 @@
         <button type="button" class="collapsible-header" data-collapsible-header aria-controls="analytics-dynamics-panel">
           <span class="history-toggle-left">
             <span class="history-toggle-title">Динамика по месяцам</span>
+            <span class="history-count collapsible-summary" id="collapsible-summary-analyticsDynamics"></span>
           </span>
           <span class="collapsible-chevron" aria-hidden="true">▼</span>
         </button>
-        <div class="collapsible-panel" id="analytics-dynamics-panel">
+        <div class="collapsible-panel" data-collapsible-panel id="analytics-dynamics-panel">
           <div class="collapsible-panel-inner">
         <div class="dynamics-wrap">
           <table class="dynamics-table" id="dynamics-table">
@@ -2234,7 +2262,7 @@
           </span>
           <span class="collapsible-chevron" aria-hidden="true">▼</span>
         </button>
-        <div class="collapsible-panel" id="payroll-masters-panel">
+        <div class="collapsible-panel" data-collapsible-panel id="payroll-masters-panel">
           <div class="collapsible-panel-inner">
         <p class="section-hint">Расшифровка выплат мастерам по процедурам за выбранный месяц. Менеджер, уборка и косметика здесь не учитываются.</p>
         <div id="payroll-masters-warnings"></div>
@@ -2250,10 +2278,11 @@
           <button type="button" class="collapsible-header" data-collapsible-header aria-controls="payroll-add-procedure-panel">
             <span class="history-toggle-left">
               <span class="history-toggle-title">Добавить процедуру в зарплатный расчёт</span>
+            <span class="history-count collapsible-summary" id="collapsible-summary-payrollAddProcedure"></span>
             </span>
             <span class="collapsible-chevron" aria-hidden="true">▼</span>
           </button>
-          <div class="collapsible-panel" id="payroll-add-procedure-panel">
+          <div class="collapsible-panel" data-collapsible-panel id="payroll-add-procedure-panel">
             <div class="collapsible-panel-inner">
           <form id="payroll-service-form" novalidate>
             <div class="field" id="ps-date-field">
@@ -2347,10 +2376,11 @@
           <button type="button" class="collapsible-header" data-collapsible-header aria-controls="payroll-cosmetics-panel">
             <span class="history-toggle-left">
               <span class="history-toggle-title">Добавить продажу косметики</span>
+            <span class="history-count collapsible-summary" id="collapsible-summary-payrollCosmetics"></span>
             </span>
             <span class="collapsible-chevron" aria-hidden="true">▼</span>
           </button>
-          <div class="collapsible-panel" id="payroll-cosmetics-panel">
+          <div class="collapsible-panel" data-collapsible-panel id="payroll-cosmetics-panel">
             <div class="collapsible-panel-inner">
           <form id="payroll-cosmetics-form" novalidate>
             <div class="field" id="pc-date-field">
@@ -2393,7 +2423,7 @@
           </span>
           <span class="collapsible-chevron" aria-hidden="true">▼</span>
         </button>
-        <div class="collapsible-panel" id="payroll-manager-panel">
+        <div class="collapsible-panel" data-collapsible-panel id="payroll-manager-panel">
           <div class="collapsible-panel-inner">
         <p class="section-hint">Проценты считаются только от выручки по услугам, без косметики.</p>
         <div class="manager-grid">
@@ -2432,7 +2462,7 @@
           </span>
           <span class="collapsible-chevron" aria-hidden="true">▼</span>
         </button>
-        <div class="collapsible-panel" id="payroll-cleaning-panel">
+        <div class="collapsible-panel" data-collapsible-panel id="payroll-cleaning-panel">
           <div class="collapsible-panel-inner">
         <div class="field">
           <label for="pf-cleaning">Фиксированная выплата за уборку, ₽</label>
@@ -2463,7 +2493,7 @@
           </span>
           <span class="collapsible-chevron" aria-hidden="true">▼</span>
         </button>
-        <div class="collapsible-panel" id="promo-quick-calc-panel">
+        <div class="collapsible-panel" data-collapsible-panel id="promo-quick-calc-panel">
           <div class="collapsible-panel-inner">
         <p class="section-hint">Расчёт показывает ориентировочную прибыль акции. В чистую прибыль включены материалы и выплата мастеру, но не включена оплата менеджера.</p>
         <div class="payroll-empty" id="promo-quick-calc-empty" hidden>Нет процедур, доступных для расчёта акции. Проверьте справочник экономики процедур.</div>
@@ -2504,10 +2534,11 @@
         <button type="button" class="collapsible-header" data-collapsible-header aria-controls="promo-economics-panel">
           <span class="history-toggle-left">
             <span class="history-toggle-title">Экономика процедур для акций</span>
+            <span class="history-count collapsible-summary" id="collapsible-summary-promoEconomics"></span>
           </span>
           <span class="collapsible-chevron" aria-hidden="true">▼</span>
         </button>
-        <div class="collapsible-panel" id="promo-economics-panel">
+        <div class="collapsible-panel" data-collapsible-panel id="promo-economics-panel">
           <div class="collapsible-panel-inner">
         <p class="section-hint">Этот справочник нужен для расчёта акций. Чистая прибыль считается после расходных материалов и выплаты мастеру. Оплата менеджера не включена.</p>
         <div id="promo-economics-summary"></div>
@@ -2694,6 +2725,7 @@
       promoEconomics: true
     };
     let collapsedBlocks = { ...DEFAULT_COLLAPSED_BLOCKS };
+    const collapsiblePanelStash = {};
     const EMPLOYEES_KEY = 'salon-budget-employees';
     const PROCEDURES_KEY = 'salon-budget-procedures';
     const EMPLOYEE_ROLES = ['master', 'manager', 'seller', 'cleaner', 'other'];
@@ -3948,6 +3980,7 @@
 
     function renderBreakdownTable(entries, containerId) {
       const container = document.getElementById(containerId);
+      if (!container) return;
       if (entries.length === 0) {
         container.innerHTML = '<div class="breakdown-empty">Нет данных</div>';
         return;
@@ -4032,12 +4065,17 @@
       const stats = getAllMonthStats();
 
       if (stats.length === 0) {
-        grid.innerHTML = '';
-        empty.hidden = false;
+        if (grid) grid.innerHTML = '';
+        if (empty) empty.hidden = false;
+        updateCollapsibleSummary('analyticsKeyMonths', 'нет данных');
         return;
       }
 
-      empty.hidden = true;
+      if (empty) empty.hidden = true;
+      if (!grid) {
+        updateCollapsibleSummary('analyticsKeyMonths', `${stats.length} мес.`);
+        return;
+      }
 
       const bestProfit = stats.reduce((a, b) => b.netProfit > a.netProfit ? b : a);
       const bestIncome = stats.reduce((a, b) => b.totalIncome > a.totalIncome ? b : a);
@@ -4066,6 +4104,7 @@
           <div class="km-amount">${formatMoney(avgProfit)}</div>
         </div>
       `;
+      updateCollapsibleSummary('analyticsKeyMonths', `${stats.length} мес.`);
     }
 
     function renderArchive() {
@@ -4075,12 +4114,17 @@
       const selected = getSelectedMonth();
 
       if (stats.length === 0) {
-        grid.innerHTML = '';
-        empty.hidden = false;
+        if (grid) grid.innerHTML = '';
+        if (empty) empty.hidden = false;
+        updateCollapsibleSummary('analyticsArchive', 'нет данных');
         return;
       }
 
-      empty.hidden = true;
+      if (empty) empty.hidden = true;
+      if (!grid) {
+        updateCollapsibleSummary('analyticsArchive', `${stats.length} мес.`);
+        return;
+      }
       grid.innerHTML = '';
 
       stats.slice().reverse().forEach(s => {
@@ -4097,6 +4141,7 @@
         btn.addEventListener('click', () => switchToMonth(s.monthKey, true));
         grid.appendChild(btn);
       });
+      updateCollapsibleSummary('analyticsArchive', `${stats.length} мес.`);
     }
 
     function renderDynamicsTable() {
@@ -4107,14 +4152,19 @@
       const selected = getSelectedMonth();
 
       if (stats.length === 0) {
-        tbody.innerHTML = '';
-        empty.hidden = false;
-        wrap.hidden = true;
+        if (tbody) tbody.innerHTML = '';
+        if (empty) empty.hidden = false;
+        if (wrap) wrap.hidden = true;
+        updateCollapsibleSummary('analyticsDynamics', 'нет данных');
         return;
       }
 
-      empty.hidden = true;
-      wrap.hidden = false;
+      if (empty) empty.hidden = true;
+      if (wrap) wrap.hidden = false;
+      if (!tbody) {
+        updateCollapsibleSummary('analyticsDynamics', `${stats.length} мес.`);
+        return;
+      }
       tbody.innerHTML = '';
 
       stats.forEach((s, i) => {
@@ -4138,10 +4188,12 @@
         tr.style.cursor = 'pointer';
         tbody.appendChild(tr);
       });
+      updateCollapsibleSummary('analyticsDynamics', `${stats.length} мес.`);
     }
 
     function renderBarChart(containerId, stats, valueKey, fillClass, useAbsMax) {
       const container = document.getElementById(containerId);
+      if (!container) return;
       const values = stats.map(s => s[valueKey]);
       const maxVal = useAbsMax
         ? Math.max(...values.map(v => Math.abs(v)), 1)
@@ -4173,6 +4225,8 @@
       const block = document.getElementById('charts-block');
       const stats = getAllMonthStats();
 
+      if (!block) return;
+
       if (stats.length === 0) {
         block.hidden = true;
         return;
@@ -4200,7 +4254,70 @@
 
     function getCollapsibleBlockElement(blockId) {
       if (!isValidCollapsibleBlockId(blockId)) return null;
-      return document.querySelector(`.collapsible-block[data-collapsible-id="${blockId}"]`);
+      const blocks = document.querySelectorAll(`.collapsible-block[data-collapsible-id="${blockId}"]`);
+      for (const block of blocks) {
+        if (block.isConnected) return block;
+      }
+      return null;
+    }
+
+    function getCollapsiblePanelElement(block) {
+      return block?.querySelector(':scope > [data-collapsible-panel]') || null;
+    }
+
+    function refreshCollapsibleBlockContent(blockId) {
+      const monthKey = getSelectedMonth();
+      switch (blockId) {
+        case 'analyticsBreakdown':
+          renderBreakdown();
+          break;
+        case 'analyticsProfit':
+        case 'analyticsByMasters':
+        case 'analyticsByProcedures':
+          renderProcedureEconomicsAnalytics(monthKey);
+          break;
+        case 'analyticsKeyMonths':
+          renderKeyMonths();
+          break;
+        case 'analyticsArchive':
+          renderArchive();
+          break;
+        case 'analyticsDynamics':
+          renderDynamicsTable();
+          renderBarCharts();
+          break;
+        case 'payrollMasters':
+          renderMastersPayrollBreakdown(monthKey);
+          break;
+        case 'payrollAddProcedure':
+          renderPayrollServiceList(monthKey);
+          break;
+        case 'payrollCosmetics':
+          renderPayrollCosmeticsList(monthKey);
+          break;
+        case 'payrollManager': {
+          syncManagerFormFromData();
+          const calc = calculatePayroll(monthKey);
+          const managerCalc = document.getElementById('manager-calc');
+          if (managerCalc) {
+            managerCalc.innerHTML = `
+              <div class="manager-calc-row"><span>Выручка по услугам</span><span>${formatMoney(calc.serviceRevenue)}</span></div>
+              <div class="manager-calc-row"><span>За смены</span><span>${formatMoney(calc.managerShiftPay)}</span></div>
+              <div class="manager-calc-row"><span>Процентная часть</span><span>${formatMoney(calc.managerPercentPay)}</span></div>
+              <div class="manager-calc-row"><span>Итого менеджер</span><span>${formatMoney(calc.managerTotal)}</span></div>
+            `;
+          }
+          break;
+        }
+        case 'promoQuickCalc':
+          refreshPromoQuickCalcProcedureOptions();
+          break;
+        case 'promoEconomics':
+          renderPromoEconomics();
+          break;
+        default:
+          break;
+      }
     }
 
     function loadCollapsedBlocks() {
@@ -4237,11 +4354,34 @@
     function syncCollapsibleBlockUi(blockId) {
       const block = getCollapsibleBlockElement(blockId);
       if (!block) return;
+
       const expanded = !isBlockCollapsed(blockId);
+      const header = block.querySelector(':scope > [data-collapsible-header]');
+      let panel = getCollapsiblePanelElement(block);
+
       block.classList.toggle('is-expanded', expanded);
       block.classList.toggle('is-collapsed', !expanded);
-      const header = block.querySelector(':scope > [data-collapsible-header]');
       if (header) header.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+
+      if (expanded) {
+        if (!panel && collapsiblePanelStash[blockId]) {
+          block.appendChild(collapsiblePanelStash[blockId]);
+          delete collapsiblePanelStash[blockId];
+          refreshCollapsibleBlockContent(blockId);
+          syncNestedCollapsibleBlocksUi(blockId);
+        }
+      } else if (panel) {
+        collapsiblePanelStash[blockId] = panel;
+        panel.remove();
+      }
+    }
+
+    function syncNestedCollapsibleBlocksUi(parentBlockId) {
+      COLLAPSIBLE_BLOCK_IDS.forEach(blockId => {
+        if (blockId === parentBlockId) return;
+        if (!isBlockCollapsed(blockId)) return;
+        syncCollapsibleBlockUi(blockId);
+      });
     }
 
     function syncAllCollapsibleBlocksUi() {
@@ -5390,6 +5530,7 @@
 
     function renderPayrollEntryList(containerId, rowsHtml, emptyText) {
       const container = document.getElementById(containerId);
+      if (!container) return;
       if (!rowsHtml) {
         container.innerHTML = '<div class="payroll-empty">' + emptyText + '</div>';
         return;
@@ -5403,9 +5544,9 @@
         .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
 
       const countEl = document.getElementById('payroll-service-count');
-      if (countEl) {
-        countEl.textContent = entries.length ? pluralProcedures(entries.length) : 'нет записей';
-      }
+      const summaryText = entries.length ? pluralProcedures(entries.length) : 'нет записей';
+      if (countEl) countEl.textContent = summaryText;
+      updateCollapsibleSummary('payrollAddProcedure', summaryText);
 
       const rows = entries.map(e => `
         <tr>
@@ -5425,6 +5566,7 @@
 
       renderPayrollEntryList('payroll-service-list', rows, 'Процедур за месяц пока нет');
       const serviceList = document.getElementById('payroll-service-list');
+      if (!serviceList) return;
       serviceList.querySelectorAll('.btn-edit-service').forEach(btn => {
         btn.addEventListener('click', () => startEditService(btn.dataset.id));
       });
@@ -5438,6 +5580,10 @@
       const entries = payrollCosmeticsEntries
         .filter(e => getMonthKey(e.date) === monthKey)
         .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+
+      updateCollapsibleSummary('payrollCosmetics',
+        entries.length ? `${entries.length} продаж${entries.length === 1 ? 'а' : entries.length < 5 ? 'и' : ''}` : 'нет записей'
+      );
 
       const rows = entries.map(e => {
         const bonus = e.saleAmount * pct / 100;
@@ -5459,6 +5605,7 @@
 
       renderPayrollEntryList('payroll-cosmetics-list', rows, 'Продаж косметики за месяц пока нет');
       const cosmeticsList = document.getElementById('payroll-cosmetics-list');
+      if (!cosmeticsList) return;
       cosmeticsList.querySelectorAll('.btn-edit-cosmetics').forEach(btn => {
         btn.addEventListener('click', () => startEditCosmetics(btn.dataset.id));
       });
@@ -6459,12 +6606,17 @@
     }
 
     function renderPromoEconomics() {
+      const stats = getPromoEconomicsStats();
+      updateCollapsibleSummary('promoEconomics',
+        stats.total
+          ? `${stats.total} процедур, ${stats.inPromos} в акциях`
+          : 'нет данных'
+      );
+
       const summaryEl = document.getElementById('promo-economics-summary');
       const listEl = document.getElementById('promo-economics-list');
       const groupFilter = document.getElementById('promo-economics-group-filter');
       if (!summaryEl || !listEl) return;
-
-      const stats = getPromoEconomicsStats();
       summaryEl.innerHTML = `
         <div class="promo-stats-grid">
           <div class="csv-preview-stat"><span class="label">Всего процедур</span><span class="value">${stats.total}</span></div>
