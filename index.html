@@ -2471,7 +2471,7 @@
       { name: 'Ксения', role: 'master' },
       { name: 'Татьяна', role: 'master' },
       { name: 'Ирина Б', role: 'master' },
-      { name: 'Ирина К', role: 'master' },
+      { name: 'Ирина', role: 'master' },
       { name: 'Елена', role: 'master' },
       { name: 'Юлия', role: 'master' },
       { name: 'Лариса', role: 'manager' }
@@ -2851,6 +2851,56 @@
       return (str || '').trim().replace(/\s+/g, ' ').toLowerCase();
     }
 
+    const LEGACY_MASTER_IRINA_K = 'Ирина К';
+    const MASTER_IRINA = 'Ирина';
+
+    function isLegacyIrinaKName(name) {
+      return normalizeDirectoryName(name) === normalizeDirectoryName(LEGACY_MASTER_IRINA_K);
+    }
+
+    function resolveMasterName(name) {
+      const trimmed = (name || '').trim();
+      if (isLegacyIrinaKName(trimmed)) {
+        return { name: MASTER_IRINA, wasLegacyIrinaK: true };
+      }
+      return { name: trimmed, wasLegacyIrinaK: false };
+    }
+
+    function migrateIrinaKEmployee() {
+      const irinaKIndex = employees.findIndex(e => isLegacyIrinaKName(e.name));
+      if (irinaKIndex === -1) return false;
+
+      const irinaIndex = employees.findIndex(e =>
+        normalizeDirectoryName(e.name) === normalizeDirectoryName(MASTER_IRINA)
+      );
+
+      if (irinaIndex === -1) {
+        employees[irinaKIndex].name = MASTER_IRINA;
+        saveEmployees();
+        return true;
+      }
+
+      const irina = employees[irinaIndex];
+      const irinaK = employees[irinaKIndex];
+      irina.isActive = irina.isActive || irinaK.isActive;
+      if (irinaK.role === 'master') irina.role = 'master';
+      employees = employees.filter(e => e.id !== irinaK.id);
+      saveEmployees();
+      return true;
+    }
+
+    function migrateIrinaKPayrollEntries() {
+      let changed = false;
+      payrollServiceEntries.forEach(entry => {
+        if (isLegacyIrinaKName(entry.master)) {
+          entry.master = MASTER_IRINA;
+          changed = true;
+        }
+      });
+      if (changed) savePayrollServiceEntries();
+      return changed;
+    }
+
     function parseDirectoryJson(raw) {
       if (!raw) return [];
       try {
@@ -2879,6 +2929,7 @@
         role: EMPLOYEE_ROLES.includes(item.role) ? item.role : 'other',
         isActive: item.isActive !== false
       }));
+      migrateIrinaKEmployee();
     }
 
     function saveEmployees() {
@@ -3929,6 +3980,7 @@
       payrollPosted = loadJsonStorage(PAYROLL_POSTED_KEY, {});
       if (!Array.isArray(payrollServiceEntries)) payrollServiceEntries = [];
       if (!Array.isArray(payrollCosmeticsEntries)) payrollCosmeticsEntries = [];
+      migrateIrinaKPayrollEntries();
     }
 
     function savePayrollServiceEntries() {
@@ -4764,7 +4816,8 @@
         totalRevenue: 0,
         totalPayout: 0,
         unknownProcedures: [],
-        unknownMasters: []
+        unknownMasters: [],
+        irinaKReplacements: 0
       };
 
       const unknownProcSet = new Set();
@@ -4814,12 +4867,16 @@
           continue;
         }
 
+        const resolvedMaster = resolveMasterName(master);
+        if (resolvedMaster.wasLegacyIrinaK) result.irinaKReplacements += 1;
+
         const data = {
           date,
           procedure,
-          master,
+          master: resolvedMaster.name,
           serviceRevenue: revParsed.value,
-          masterPayout: payParsed.value
+          masterPayout: payParsed.value,
+          wasLegacyIrinaK: resolvedMaster.wasLegacyIrinaK
         };
 
         if (!findProcedureByName(procedure)) unknownProcSet.add(procedure);
@@ -4865,6 +4922,11 @@
           escapeHtml(preview.unknownProcedures.slice(0, 5).join(', ')) +
           (preview.unknownProcedures.length > 5 ? '…' : '') +
           '. Импорт возможен.</div>';
+      }
+
+      if (preview.irinaKReplacements > 0) {
+        html += '<div class="csv-preview-warning">Ирина К заменена на Ирина согласно справочнику сотрудников (' +
+          preview.irinaKReplacements + ').</div>';
       }
 
       if (preview.reviewRows.length) {
@@ -4935,9 +4997,11 @@
       const newMasters = [...new Set(rows.map(r => r.data.master).filter(m => !findEmployeeByName(m)))];
 
       let imported = 0;
+      let irinaKReplacements = 0;
       const firstDate = rows[0].data.date;
 
       rows.forEach(row => {
+        if (row.data.wasLegacyIrinaK) irinaKReplacements += 1;
         const entry = {
           id: generateId(),
           date: row.data.date,
@@ -4962,6 +5026,9 @@
       setPayrollServiceListExpanded(true);
       renderAll();
       showToast('Импортировано процедур: ' + imported);
+      if (irinaKReplacements > 0) {
+        showToast('Ирина К заменена на Ирина согласно справочнику сотрудников');
+      }
 
       if (newProcedures.length && confirm('Добавить новые процедуры в справочник?')) {
         newProcedures.forEach(name => addProcedure(name, 'Импортировано'));
