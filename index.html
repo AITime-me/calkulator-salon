@@ -3949,6 +3949,96 @@
     };
     let economicsAnalyticsFiltersInitialized = false;
 
+    const ANALYTICS_DEFAULT_PROFIT_PERCENT = 50;
+
+    const PROCEDURE_ALIASES = {
+      'бм': 'Буккальный массаж лица',
+      'буккальный': 'Буккальный массаж лица',
+      'буккальный массаж': 'Буккальный массаж лица',
+
+      'рм': 'Ручной массаж, 60 минут',
+      'ручной массаж': 'Ручной массаж, 60 минут',
+
+      'уз-чистка': 'Ультразвуковая чистка лица / УЗ-чистка лица',
+      'уз чистка': 'Ультразвуковая чистка лица / УЗ-чистка лица',
+      'чистка': 'Ультразвуковая чистка лица / УЗ-чистка лица',
+
+      'вельвет': 'Реконструкция ресниц Velvet / Вельвет ресниц',
+      'velvet': 'Реконструкция ресниц Velvet / Вельвет ресниц',
+
+      'пм': 'Перманентный макияж',
+      'пмг': 'Перманентный макияж губ',
+      'коррекция пмг': 'Коррекция перманентного макияжа губ',
+      'коррекция пмг + био': 'Коррекция перманентного макияжа губ',
+      'коррекция пмг + био + бальзам': 'Коррекция перманентного макияжа губ',
+
+      'архитектура бровей': 'Оформление бровей пинцетом'
+    };
+
+    function normalizeProcedureNameForAnalytics(str) {
+      return (str || '')
+        .trim()
+        .toLowerCase()
+        .replace(/ё/g, 'е')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
+    function getProcedureAliasCanonical(procedureName) {
+      const key = normalizeProcedureNameForAnalytics(procedureName);
+      return PROCEDURE_ALIASES[key] || null;
+    }
+
+    function findPromoEconomicsForAnalytics(procedureName) {
+      const key = normalizeProcedureNameForAnalytics(procedureName);
+      if (!key) return null;
+      return promoProcedureEconomics.find(e =>
+        normalizeProcedureNameForAnalytics(e.procedureName) === key
+      ) || null;
+    }
+
+    function resolveAnalyticsProcedureEconomics(procedureName) {
+      const trimmed = (procedureName || '').trim();
+      if (!trimmed) {
+        return {
+          economics: null,
+          canonicalName: '',
+          usedDefault: true,
+          resolvedViaAlias: false
+        };
+      }
+
+      let economics = findPromoEconomicsForAnalytics(trimmed);
+      if (economics) {
+        return {
+          economics,
+          canonicalName: economics.procedureName,
+          usedDefault: false,
+          resolvedViaAlias: false
+        };
+      }
+
+      const aliasCanonical = getProcedureAliasCanonical(trimmed);
+      if (aliasCanonical) {
+        economics = findPromoEconomicsForAnalytics(aliasCanonical);
+        if (economics) {
+          return {
+            economics,
+            canonicalName: economics.procedureName,
+            usedDefault: false,
+            resolvedViaAlias: true
+          };
+        }
+      }
+
+      return {
+        economics: null,
+        canonicalName: aliasCanonical || trimmed,
+        usedDefault: true,
+        resolvedViaAlias: !!aliasCanonical
+      };
+    }
+
     function findPromoEconomicsByProcedureName(procedureName) {
       const key = normalizeDirectoryName(procedureName);
       if (!key) return null;
@@ -3996,6 +4086,31 @@
       };
     }
 
+    function calculateAnalyticsEconomicsProfit(serviceRevenue, resolution) {
+      const revenue = parsePayrollServiceRevenue(serviceRevenue);
+      const defaultLabel = ANALYTICS_DEFAULT_PROFIT_PERCENT + '% (по умолчанию)';
+
+      if (revenue <= 0) {
+        return {
+          value: 0,
+          ruleLabel: resolution.usedDefault
+            ? defaultLabel
+            : (resolution.economics ? getEconomicsProfitRuleLabel(resolution.economics) : defaultLabel),
+          needsReview: false
+        };
+      }
+
+      if (resolution.usedDefault || !resolution.economics) {
+        return {
+          value: revenue * ANALYTICS_DEFAULT_PROFIT_PERCENT / 100,
+          ruleLabel: defaultLabel,
+          needsReview: false
+        };
+      }
+
+      return calculateEstimatedCleanProfitByEconomics(serviceRevenue, resolution.economics);
+    }
+
     function formatEconomicsMarginPercent(revenueTotal, profitTotal) {
       if (!revenueTotal || revenueTotal <= 0) return 'не рассчитывается';
       return formatPayrollSharePercent(profitTotal / revenueTotal * 100);
@@ -4025,17 +4140,18 @@
           const serviceRevenue = parsePayrollServiceRevenue(entry.serviceRevenue);
           const payout = parsePayrollMasterPayout(entry.masterPayout);
           const procedure = (entry.procedure || '').trim();
-          const economics = findPromoEconomicsByProcedureName(procedure);
-          const economicsResult = calculateEstimatedCleanProfitByEconomics(serviceRevenue, economics);
+          const resolution = resolveAnalyticsProcedureEconomics(procedure);
+          const economicsResult = calculateAnalyticsEconomicsProfit(serviceRevenue, resolution);
           return {
             master: normalizePayrollMasterName(entry.master),
             procedure,
-            group: economics?.group || '',
+            group: resolution.economics?.group || '',
             serviceRevenue,
             masterPayout: payout.value,
             factProfitAfterSalary: serviceRevenue - payout.value,
             economicsCleanProfit: economicsResult.value,
-            missingEconomics: !economics,
+            missingEconomics: resolution.usedDefault,
+            resolvedViaAlias: resolution.resolvedViaAlias,
             zeroRevenue: serviceRevenue === 0,
             zeroRevenueWithPayout: serviceRevenue === 0 && payout.value > 0,
             needsReview: economicsResult.needsReview,
@@ -4168,7 +4284,7 @@
       const warnings = [];
 
       if (data.summaryAll.hasMissingEconomics) {
-        warnings.push('Есть процедуры, которых нет в справочнике экономики. Чистая прибыль по ним не рассчитана.');
+        warnings.push('Есть процедуры, не найденные в справочнике экономики. Для них применено правило 50% по умолчанию.');
       }
       if (data.summaryAll.hasZeroRevenueWithPayout) {
         warnings.push('Есть процедуры с нулевой выручкой и выплатой мастеру. Это может быть предоплаченный курс. В текущем месяце они уменьшают операционную прибыль, но не дают выручку.');
