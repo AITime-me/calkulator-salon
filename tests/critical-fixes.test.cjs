@@ -41,6 +41,11 @@ source += `
     validateBackupPayload,
     restoreAppStorage,
     detachProcedureFromLegacyIncome,
+    getCollapsibleContentElement,
+    syncManagerFormFromData,
+    setStashedPanel(blockId, panel) {
+      collapsiblePanelStash[blockId] = panel;
+    },
     setState(state) {
       operations = state.operations;
       payrollServiceEntries = state.payrollServiceEntries;
@@ -77,12 +82,13 @@ const elementStub = {
   setAttribute() {},
   querySelectorAll() { return []; }
 };
+const missingElementIds = new Set();
 const context = {
   console,
   localStorage,
   document: {
     documentElement,
-    getElementById() { return elementStub; },
+    getElementById(id) { return missingElementIds.has(id) ? null : elementStub; },
     querySelector() { return elementStub; },
     querySelectorAll() { return []; }
   },
@@ -181,5 +187,28 @@ api.restoreAppStorage(payload.storage);
 assert.equal(localStorage.getItem('salon-budget-stale-setting'), null);
 assert.equal(localStorage.getItem('salon-budget-future-setting'), 'future-value');
 assert.equal(localStorage.getItem('unrelated-key'), 'must-stay');
+
+const stashedManagerInputs = {
+  '#pm-name': { value: '' },
+  '#pm-shifts': { value: '' },
+  '#pm-shift-rate': { value: '' },
+  '#pm-percent': { value: '' }
+};
+const stashedCleaningInput = { value: '' };
+api.setStashedPanel('payrollManager', {
+  querySelector(selector) { return stashedManagerInputs[selector] || null; }
+});
+api.setStashedPanel('payrollCleaning', {
+  querySelector(selector) { return selector === '#pf-cleaning' ? stashedCleaningInput : null; }
+});
+['pm-name', 'pm-shifts', 'pm-shift-rate', 'pm-percent', 'pf-cleaning']
+  .forEach(id => missingElementIds.add(id));
+elementStub.value = '2026-07';
+api.syncManagerFormFromData();
+assert.equal(stashedManagerInputs['#pm-name'].value, 'Лариса');
+assert.equal(stashedManagerInputs['#pm-shifts'].value, 5);
+assert.equal(stashedManagerInputs['#pm-shift-rate'].value, 1200);
+assert.equal(stashedManagerInputs['#pm-percent'].value, 10);
+assert.equal(stashedCleaningInput.value, '');
 
 console.log('critical fixes tests: ok');

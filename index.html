@@ -4268,6 +4268,12 @@
       return block?.querySelector(':scope > [data-collapsible-panel]') || null;
     }
 
+    function getCollapsibleContentElement(blockId, elementId) {
+      return document.getElementById(elementId)
+        || collapsiblePanelStash[blockId]?.querySelector('#' + elementId)
+        || null;
+    }
+
     function refreshCollapsibleBlockContent(blockId) {
       const monthKey = getSelectedMonth();
       switch (blockId) {
@@ -5340,15 +5346,23 @@
 
     function syncManagerFormFromData() {
       payrollFormSyncing = true;
-      const monthKey = getSelectedMonth();
-      const m = getManagerData(monthKey);
-      document.getElementById('pm-name').value = m.name;
-      document.getElementById('pm-shifts').value = m.shifts;
-      document.getElementById('pm-shift-rate').value = m.shiftRate;
-      document.getElementById('pm-percent').value = m.revenuePercent;
-      const fixed = getFixedData(monthKey);
-      document.getElementById('pf-cleaning').value = fixed.amount || '';
-      payrollFormSyncing = false;
+      try {
+        const monthKey = getSelectedMonth();
+        const m = getManagerData(monthKey);
+        const nameInput = getCollapsibleContentElement('payrollManager', 'pm-name');
+        const shiftsInput = getCollapsibleContentElement('payrollManager', 'pm-shifts');
+        const shiftRateInput = getCollapsibleContentElement('payrollManager', 'pm-shift-rate');
+        const percentInput = getCollapsibleContentElement('payrollManager', 'pm-percent');
+        const cleaningInput = getCollapsibleContentElement('payrollCleaning', 'pf-cleaning');
+        if (nameInput) nameInput.value = m.name;
+        if (shiftsInput) shiftsInput.value = m.shifts;
+        if (shiftRateInput) shiftRateInput.value = m.shiftRate;
+        if (percentInput) percentInput.value = m.revenuePercent;
+        const fixed = getFixedData(monthKey);
+        if (cleaningInput) cleaningInput.value = fixed.amount || '';
+      } finally {
+        payrollFormSyncing = false;
+      }
     }
 
     function saveManagerFormToData() {
@@ -5818,7 +5832,8 @@
         <div class="payroll-breakdown-row"><span>Уборка</span><span>${formatMoney(calc.cleaningTotal)}</span></div>
       `;
 
-      document.getElementById('manager-calc').innerHTML = getManagerCalculationHtml(calc);
+      const managerCalc = getCollapsibleContentElement('payrollManager', 'manager-calc');
+      if (managerCalc) managerCalc.innerHTML = getManagerCalculationHtml(calc);
 
       updatePayrollPostedUi(monthKey, calc);
 
@@ -7306,7 +7321,8 @@
         <div class="payroll-breakdown-row"><span>Менеджер</span><span>${formatMoney(calc.managerTotal)}</span></div>
         <div class="payroll-breakdown-row"><span>Уборка</span><span>${formatMoney(calc.cleaningTotal)}</span></div>
       `;
-      document.getElementById('manager-calc').innerHTML = getManagerCalculationHtml(calc);
+      const managerCalc = getCollapsibleContentElement('payrollManager', 'manager-calc');
+      if (managerCalc) managerCalc.innerHTML = getManagerCalculationHtml(calc);
       updatePayrollPostedUi(monthKey, calc);
       refreshManagementViews();
     }
@@ -7476,10 +7492,15 @@
 
     function cancelEditCosmeticsForm() {
       editingCosmeticsId = null;
-      document.getElementById('pc-submit-btn').textContent = 'Добавить продажу';
-      document.getElementById('pc-cancel-edit').hidden = true;
-      document.getElementById('pc-seller').value = '';
-      document.getElementById('pc-amount').value = '';
+      const panelId = 'payrollCosmetics';
+      const submitBtn = getCollapsibleContentElement(panelId, 'pc-submit-btn');
+      const cancelBtn = getCollapsibleContentElement(panelId, 'pc-cancel-edit');
+      const sellerInput = getCollapsibleContentElement(panelId, 'pc-seller');
+      const amountInput = getCollapsibleContentElement(panelId, 'pc-amount');
+      if (submitBtn) submitBtn.textContent = 'Добавить продажу';
+      if (cancelBtn) cancelBtn.hidden = true;
+      if (sellerInput) sellerInput.value = '';
+      if (amountInput) amountInput.value = '';
     }
 
     function startEditService(id) {
