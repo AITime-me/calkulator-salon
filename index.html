@@ -2586,7 +2586,7 @@
     <section class="tab-panel" id="tab-archive" role="tabpanel" aria-labelledby="tab-btn-archive" hidden>
       <div class="card">
         <div class="card-title">Резервное копирование</div>
-        <p class="section-hint">JSON-файл можно использовать для восстановления данных.</p>
+        <p class="section-hint">Полная копия включает операции, зарплаты, справочники и настройки. Поддерживаются и старые файлы только с операциями.</p>
         <div class="backup-actions">
           <button type="button" class="btn btn-secondary" id="export-btn">Скачать резервную копию JSON</button>
           <label class="btn btn-secondary import-label">
@@ -2680,6 +2680,9 @@
   <script>
     // ─── Константы ───────────────────────────────────────────────
     const STORAGE_KEY = 'salon-budget-operations';
+    const APP_STORAGE_PREFIX = 'salon-budget-';
+    const BACKUP_FORMAT = 'salon-budget-backup';
+    const BACKUP_FORMAT_VERSION = 2;
     const THEME_STORAGE_KEY = 'salon-budget-theme';
     const TAB_STORAGE_KEY = 'salon-budget-active-tab';
     const VALID_TABS = ['dashboard', 'operations', 'analytics', 'salaries', 'categories', 'promotions', 'okr', 'archive', 'settings'];
@@ -4300,12 +4303,7 @@
           const calc = calculatePayroll(monthKey);
           const managerCalc = document.getElementById('manager-calc');
           if (managerCalc) {
-            managerCalc.innerHTML = `
-              <div class="manager-calc-row"><span>Выручка по услугам</span><span>${formatMoney(calc.serviceRevenue)}</span></div>
-              <div class="manager-calc-row"><span>За смены</span><span>${formatMoney(calc.managerShiftPay)}</span></div>
-              <div class="manager-calc-row"><span>Процентная часть</span><span>${formatMoney(calc.managerPercentPay)}</span></div>
-              <div class="manager-calc-row"><span>Итого менеджер</span><span>${formatMoney(calc.managerTotal)}</span></div>
-            `;
+            managerCalc.innerHTML = getManagerCalculationHtml(calc);
           }
           break;
         }
@@ -5065,8 +5063,164 @@
       return { valid: true, data };
     }
 
+    function isPlainObject(value) {
+      return !!value && typeof value === 'object' && !Array.isArray(value);
+    }
+
+    function getAppStorageSnapshot() {
+      const storage = {};
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key && key.startsWith(APP_STORAGE_PREFIX)) storage[key] = localStorage.getItem(key);
+      }
+      return storage;
+    }
+
+    function createBackupPayload() {
+      const storage = getAppStorageSnapshot();
+      Object.assign(storage, {
+        [STORAGE_KEY]: JSON.stringify(operations),
+        [PAYROLL_SERVICE_KEY]: JSON.stringify(payrollServiceEntries),
+        [PAYROLL_COSMETICS_KEY]: JSON.stringify(payrollCosmeticsEntries),
+        [PAYROLL_MANAGER_KEY]: JSON.stringify(payrollManager),
+        [PAYROLL_FIXED_KEY]: JSON.stringify(payrollFixed),
+        [PAYROLL_SETTINGS_KEY]: JSON.stringify(payrollSettings),
+        [PAYROLL_POSTED_KEY]: JSON.stringify(payrollPosted),
+        [EMPLOYEES_KEY]: JSON.stringify(employees),
+        [PROCEDURES_KEY]: JSON.stringify(procedures),
+        [PROMO_ECONOMICS_KEY]: JSON.stringify(promoProcedureEconomics),
+        [COLLAPSED_BLOCKS_KEY]: JSON.stringify(collapsedBlocks),
+        [THEME_STORAGE_KEY]: getCurrentTheme(),
+        [TAB_STORAGE_KEY]: activeTab
+      });
+      return {
+        format: BACKUP_FORMAT,
+        version: BACKUP_FORMAT_VERSION,
+        createdAt: new Date().toISOString(),
+        storage
+      };
+    }
+
+    function validateBackupPayload(data) {
+      // Старые резервные копии содержали только массив операций.
+      if (Array.isArray(data)) {
+        const legacyResult = validateImportOperations(data);
+        return legacyResult.valid
+          ? { valid: true, legacy: true, operations: legacyResult.data }
+          : legacyResult;
+      }
+
+      if (!isPlainObject(data) || data.format !== BACKUP_FORMAT) {
+        return { valid: false, error: 'Неизвестный формат резервной копии.' };
+      }
+      if (data.version !== BACKUP_FORMAT_VERSION) {
+        return { valid: false, error: `Версия резервной копии ${data.version ?? 'не указана'} не поддерживается.` };
+      }
+      if (!isPlainObject(data.storage)) {
+        return { valid: false, error: 'В резервной копии отсутствует раздел данных приложения.' };
+      }
+
+      const entries = Object.entries(data.storage);
+      if (entries.length > 200) {
+        return { valid: false, error: 'В резервной копии слишком много разделов данных.' };
+      }
+      for (const [key, value] of entries) {
+        if (!key.startsWith(APP_STORAGE_PREFIX) || typeof value !== 'string') {
+          return { valid: false, error: 'Резервная копия содержит некорректный раздел данных.' };
+        }
+        if (value.length > 10 * 1024 * 1024) {
+          return { valid: false, error: `Раздел «${key}» превышает допустимый размер.` };
+        }
+      }
+
+      const requiredKeys = [
+        STORAGE_KEY,
+        PAYROLL_SERVICE_KEY,
+        PAYROLL_COSMETICS_KEY,
+        PAYROLL_MANAGER_KEY,
+        PAYROLL_FIXED_KEY,
+        PAYROLL_SETTINGS_KEY,
+        PAYROLL_POSTED_KEY,
+        EMPLOYEES_KEY,
+        PROCEDURES_KEY,
+        PROMO_ECONOMICS_KEY,
+        COLLAPSED_BLOCKS_KEY,
+        THEME_STORAGE_KEY,
+        TAB_STORAGE_KEY
+      ];
+      const missingKey = requiredKeys.find(key => !(key in data.storage));
+      if (missingKey) {
+        return { valid: false, error: `В резервной копии отсутствует обязательный раздел «${missingKey}».` };
+      }
+
+      const jsonArrayKeys = new Set([
+        STORAGE_KEY,
+        PAYROLL_SERVICE_KEY,
+        PAYROLL_COSMETICS_KEY,
+        EMPLOYEES_KEY,
+        PROCEDURES_KEY,
+        PROMO_ECONOMICS_KEY
+      ]);
+      const jsonObjectKeys = new Set([
+        PAYROLL_MANAGER_KEY,
+        PAYROLL_FIXED_KEY,
+        PAYROLL_SETTINGS_KEY,
+        PAYROLL_POSTED_KEY,
+        COLLAPSED_BLOCKS_KEY
+      ]);
+
+      for (const key of [...jsonArrayKeys, ...jsonObjectKeys]) {
+        if (!(key in data.storage)) continue;
+        let parsed;
+        try {
+          parsed = JSON.parse(data.storage[key]);
+        } catch {
+          return { valid: false, error: `Раздел «${key}» содержит некорректный JSON.` };
+        }
+        if (jsonArrayKeys.has(key) && !Array.isArray(parsed)) {
+          return { valid: false, error: `Раздел «${key}» должен содержать список.` };
+        }
+        if (jsonObjectKeys.has(key) && !isPlainObject(parsed)) {
+          return { valid: false, error: `Раздел «${key}» должен содержать объект.` };
+        }
+        if (key === STORAGE_KEY) {
+          const operationsResult = validateImportOperations(parsed);
+          if (!operationsResult.valid) return operationsResult;
+        }
+      }
+
+      if (THEME_STORAGE_KEY in data.storage && !['light', 'dark'].includes(data.storage[THEME_STORAGE_KEY])) {
+        return { valid: false, error: 'В резервной копии указана некорректная тема.' };
+      }
+      if (TAB_STORAGE_KEY in data.storage && !VALID_TABS.includes(data.storage[TAB_STORAGE_KEY])) {
+        return { valid: false, error: 'В резервной копии указана некорректная вкладка.' };
+      }
+
+      return { valid: true, legacy: false, storage: data.storage };
+    }
+
+    function restoreAppStorage(storage) {
+      const previousStorage = getAppStorageSnapshot();
+      const replaceStorage = replacement => {
+        const currentKeys = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (key && key.startsWith(APP_STORAGE_PREFIX)) currentKeys.push(key);
+        }
+        currentKeys.forEach(key => localStorage.removeItem(key));
+        Object.entries(replacement).forEach(([key, value]) => localStorage.setItem(key, value));
+      };
+
+      try {
+        replaceStorage(storage);
+      } catch (error) {
+        replaceStorage(previousStorage);
+        throw error;
+      }
+    }
+
     function exportBackup() {
-      const blob = new Blob([JSON.stringify(operations, null, 2)], { type: 'application/json' });
+      const blob = new Blob([JSON.stringify(createBackupPayload(), null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -5083,26 +5237,36 @@
       reader.onload = function (e) {
         try {
           const parsed = JSON.parse(e.target.result);
-          const result = validateImportOperations(parsed);
+          const result = validateBackupPayload(parsed);
 
           if (!result.valid) {
             alert(result.error);
             return;
           }
 
-          const count = result.data.length;
-          const msg = count === 0
-            ? 'Файл не содержит операций. Заменить текущие данные пустым списком?'
-            : `Загрузить ${count} операций? Текущие данные будут заменены.`;
+          const count = result.legacy
+            ? result.operations.length
+            : JSON.parse(result.storage[STORAGE_KEY]).length;
+          const msg = result.legacy
+            ? (count === 0
+              ? 'Старая резервная копия не содержит операций. Заменить текущие операции пустым списком? Остальные данные не изменятся.'
+              : `Загрузить ${count} операций из старой резервной копии? Текущие операции будут заменены, остальные данные не изменятся.`)
+            : `Восстановить полную резервную копию (${count} операций и все настройки)? Текущие данные приложения будут заменены.`;
 
           if (!confirm(msg)) return;
 
-          operations = result.data;
-          saveOperations();
-          renderAll();
-          showToast('Данные восстановлены');
+          if (result.legacy) {
+            operations = result.operations;
+            saveOperations();
+            renderAll();
+            showToast('Операции восстановлены из старой резервной копии');
+          } else {
+            restoreAppStorage(result.storage);
+            alert('Все данные приложения восстановлены. Страница будет перезагружена.');
+            window.location.reload();
+          }
         } catch {
-          alert('Не удалось прочитать JSON-файл. Проверьте формат.');
+          alert('Не удалось прочитать или восстановить резервную копию. Данные не были заменены.');
         }
       };
       reader.readAsText(file);
@@ -5210,21 +5374,30 @@
     function calculatePayroll(monthKey) {
       const serviceEntries = payrollServiceEntries.filter(e => getMonthKey(e.date) === monthKey);
       const cosmeticsEntries = payrollCosmeticsEntries.filter(e => getMonthKey(e.date) === monthKey);
+      const cashServiceOperations = operations.filter(op =>
+        op.type === 'income'
+        && op.category === 'Услуги'
+        && getMonthKey(op.date) === monthKey
+      );
       const manager = getManagerData(monthKey);
       const fixed = getFixedData(monthKey);
       const cosmeticsPercent = payrollSettings.cosmeticsPercent ?? 10;
       const daysInMonth = getDaysInMonth(monthKey);
 
       const mastersTotal = serviceEntries.reduce((s, e) => s + e.masterPayout, 0);
-      const serviceRevenue = serviceEntries.reduce((s, e) => s + e.serviceRevenue, 0);
+      const procedureRevenue = serviceEntries.reduce((s, e) => s + e.serviceRevenue, 0);
+      const cashServiceRevenue = cashServiceOperations.reduce((s, op) => s + op.amount, 0);
+      const revenueDifference = cashServiceRevenue - procedureRevenue;
       const cosmeticsTotal = cosmeticsEntries.reduce(
         (s, e) => s + e.saleAmount * cosmeticsPercent / 100, 0
       );
 
       const shifts = manager.shifts || 0;
-      const managerShiftPay = shifts * (manager.shiftRate || 0);
+      const shiftRate = manager.shiftRate || 0;
+      const revenuePercent = manager.revenuePercent || 0;
+      const managerShiftPay = shifts * shiftRate;
       const managerPercentPay = daysInMonth > 0
-        ? serviceRevenue * (manager.revenuePercent || 0) / 100 / daysInMonth * shifts
+        ? cashServiceRevenue * revenuePercent / 100 / daysInMonth * shifts
         : 0;
       const managerTotal = managerShiftPay + managerPercentPay;
       const cleaningTotal = fixed.amount || 0;
@@ -5232,15 +5405,33 @@
 
       return {
         mastersTotal,
-        serviceRevenue,
+        procedureRevenue,
+        cashServiceRevenue,
+        revenueDifference,
         cosmeticsTotal,
         cosmeticsPercent,
         managerShiftPay,
         managerPercentPay,
         managerTotal,
+        managerShifts: shifts,
+        managerShiftRate: shiftRate,
+        managerRevenuePercent: revenuePercent,
+        managerDaysInMonth: daysInMonth,
         cleaningTotal,
         total
       };
+    }
+
+    function getManagerCalculationHtml(calc) {
+      const differenceClass = Math.abs(calc.revenueDifference) > 0.005 ? ' payroll-masters-profit-negative' : '';
+      return `
+        <div class="manager-calc-row"><span>Кассовая выручка услуг</span><span>${formatMoney(calc.cashServiceRevenue)}</span></div>
+        <div class="manager-calc-row"><span>Сумма процедур</span><span>${formatMoney(calc.procedureRevenue)}</span></div>
+        <div class="manager-calc-row"><span>Разница (касса − процедуры)</span><span class="${differenceClass.trim()}">${formatMoney(calc.revenueDifference)}</span></div>
+        <div class="manager-calc-row"><span>За смены (${calc.managerShifts} × ${formatMoney(calc.managerShiftRate)})</span><span>${formatMoney(calc.managerShiftPay)}</span></div>
+        <div class="manager-calc-row"><span>${calc.managerRevenuePercent}% / ${calc.managerDaysInMonth} дн. × ${calc.managerShifts} смен</span><span>${formatMoney(calc.managerPercentPay)}</span></div>
+        <div class="manager-calc-row"><span>Итого менеджер</span><span>${formatMoney(calc.managerTotal)}</span></div>
+      `;
     }
 
     let mastersPayrollExpandedKeys = new Set();
@@ -5627,12 +5818,7 @@
         <div class="payroll-breakdown-row"><span>Уборка</span><span>${formatMoney(calc.cleaningTotal)}</span></div>
       `;
 
-      document.getElementById('manager-calc').innerHTML = `
-        <div class="manager-calc-row"><span>Выручка по услугам</span><span>${formatMoney(calc.serviceRevenue)}</span></div>
-        <div class="manager-calc-row"><span>За смены</span><span>${formatMoney(calc.managerShiftPay)}</span></div>
-        <div class="manager-calc-row"><span>Процентная часть</span><span>${formatMoney(calc.managerPercentPay)}</span></div>
-        <div class="manager-calc-row"><span>Итого менеджер</span><span>${formatMoney(calc.managerTotal)}</span></div>
-      `;
+      document.getElementById('manager-calc').innerHTML = getManagerCalculationHtml(calc);
 
       updatePayrollPostedUi(monthKey, calc);
 
@@ -5768,43 +5954,10 @@
       showToast('ФОТ зафиксирован в расходах');
     }
 
-    function syncProcedureLinkedIncome(entry) {
-      const category = 'Услуги';
-
-      if (entry.serviceRevenue <= 0) {
-        if (entry.linkedIncomeOperationId) {
-          operations = operations.filter(o => o.id !== entry.linkedIncomeOperationId);
-          delete entry.linkedIncomeOperationId;
-          saveOperations();
-        }
-        return entry;
-      }
-
-      if (entry.linkedIncomeOperationId) {
-        const idx = operations.findIndex(o => o.id === entry.linkedIncomeOperationId);
-        if (idx !== -1) {
-          operations[idx] = {
-            ...operations[idx],
-            type: 'income',
-            date: entry.date,
-            category,
-            amount: entry.serviceRevenue
-          };
-          saveOperations();
-          return entry;
-        }
-      }
-
-      const op = {
-        id: generateId(),
-        type: 'income',
-        date: entry.date,
-        category,
-        amount: entry.serviceRevenue
-      };
-      operations.push(op);
-      entry.linkedIncomeOperationId = op.id;
-      saveOperations();
+    function detachProcedureFromLegacyIncome(entry) {
+      // Старые версии связывали зарплатную строку с кассовым доходом.
+      // Доход сохраняем как кассовый факт, но больше не меняем его из зарплатного модуля.
+      delete entry.linkedIncomeOperationId;
       return entry;
     }
 
@@ -5817,15 +5970,6 @@
         }
       });
       if (changed) savePayrollServiceEntries();
-    }
-
-    function removeLinkedIncomesForMonthProcedures(monthKey) {
-      payrollServiceEntries
-        .filter(e => getMonthKey(e.date) === monthKey && e.linkedIncomeOperationId)
-        .forEach(e => {
-          operations = operations.filter(o => o.id !== e.linkedIncomeOperationId);
-        });
-      saveOperations();
     }
 
     // ─── Импорт процедур из CSV ───────────────────────────────────
@@ -6182,7 +6326,6 @@
           serviceRevenue: row.data.serviceRevenue,
           masterPayout: row.data.masterPayout
         };
-        syncProcedureLinkedIncome(entry);
         payrollServiceEntries.push(entry);
         imported++;
       });
@@ -7064,14 +7207,13 @@
           const idx = payrollServiceEntries.findIndex(x => x.id === editingServiceId);
           if (idx !== -1) {
             const entry = { ...payrollServiceEntries[idx], ...payload };
-            syncProcedureLinkedIncome(entry);
+            detachProcedureFromLegacyIncome(entry);
             payrollServiceEntries[idx] = entry;
           }
           cancelEditServiceForm();
           showToast('Процедура обновлена');
         } else {
           const entry = { id: generateId(), ...payload };
-          syncProcedureLinkedIncome(entry);
           payrollServiceEntries.push(entry);
           document.getElementById('ps-procedure').value = '';
           document.getElementById('ps-master').value = '';
@@ -7164,12 +7306,7 @@
         <div class="payroll-breakdown-row"><span>Менеджер</span><span>${formatMoney(calc.managerTotal)}</span></div>
         <div class="payroll-breakdown-row"><span>Уборка</span><span>${formatMoney(calc.cleaningTotal)}</span></div>
       `;
-      document.getElementById('manager-calc').innerHTML = `
-        <div class="manager-calc-row"><span>Выручка по услугам</span><span>${formatMoney(calc.serviceRevenue)}</span></div>
-        <div class="manager-calc-row"><span>За смены</span><span>${formatMoney(calc.managerShiftPay)}</span></div>
-        <div class="manager-calc-row"><span>Процентная часть</span><span>${formatMoney(calc.managerPercentPay)}</span></div>
-        <div class="manager-calc-row"><span>Итого менеджер</span><span>${formatMoney(calc.managerTotal)}</span></div>
-      `;
+      document.getElementById('manager-calc').innerHTML = getManagerCalculationHtml(calc);
       updatePayrollPostedUi(monthKey, calc);
       refreshManagementViews();
     }
@@ -7248,7 +7385,6 @@
     }
 
     function clearPayrollDataForMonth(monthKey, removePostedFotOp) {
-      removeLinkedIncomesForMonthProcedures(monthKey);
       payrollServiceEntries = payrollServiceEntries.filter(e => getMonthKey(e.date) !== monthKey);
       payrollCosmeticsEntries = payrollCosmeticsEntries.filter(e => getMonthKey(e.date) !== monthKey);
       delete payrollManager[monthKey];
@@ -7380,13 +7516,6 @@
       const entry = payrollServiceEntries.find(e => e.id === id);
       if (!entry) return;
       if (!confirm('Удалить эту процедуру?')) return;
-      if (entry.linkedIncomeOperationId && operations.some(o => o.id === entry.linkedIncomeOperationId)) {
-        if (confirm('У этой процедуры есть связанный доход в бюджете. Удалить связанный доход тоже?')) {
-          if (editingOperationId === entry.linkedIncomeOperationId) cancelEditOperation();
-          operations = operations.filter(o => o.id !== entry.linkedIncomeOperationId);
-          saveOperations();
-        }
-      }
       if (editingServiceId === id) cancelEditServiceForm();
       payrollServiceEntries = payrollServiceEntries.filter(e => e.id !== id);
       savePayrollServiceEntries();
