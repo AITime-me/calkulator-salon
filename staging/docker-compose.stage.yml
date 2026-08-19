@@ -1,0 +1,58 @@
+name: salon-calculator-stage
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${CALCULATOR_DB_NAME}
+      POSTGRES_USER: ${CALCULATOR_DB_USER}
+      POSTGRES_PASSWORD: ${CALCULATOR_DB_PASSWORD}
+    volumes:
+      - calculator_stage_pgdata:/var/lib/postgresql/data
+      - ./schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
+    networks: [calculator_private]
+    mem_limit: 384m
+    cpus: 0.50
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+  api:
+    build:
+      context: ..
+      dockerfile: staging/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${CALCULATOR_DB_USER}:${CALCULATOR_DB_PASSWORD}@db:5432/${CALCULATOR_DB_NAME}
+      SESSION_SECRET: ${CALCULATOR_SESSION_SECRET}
+      OWNER_PASSWORD_HASH: ${CALCULATOR_OWNER_PASSWORD_HASH}
+      NODE_ENV: production
+    networks: [calculator_private, calculator_ingress]
+    ports:
+      - "127.0.0.1:18120:8080"
+    mem_limit: 256m
+    cpus: 0.35
+    pids_limit: 96
+    read_only: true
+    tmpfs: ["/tmp"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+volumes:
+  calculator_stage_pgdata:
+    name: salon-calculator-stage-pgdata
+networks:
+  calculator_private:
+    name: salon-calculator-stage-private
+    internal: true
+  calculator_ingress:
+    name: salon-calculator-stage-ingress
