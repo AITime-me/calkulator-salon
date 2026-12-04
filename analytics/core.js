@@ -49,7 +49,11 @@
       if (Object.hasOwn(mappings,key) && ids.has(mappings[key])) return { service: ids.get(mappings[key]) };
       const alias = normalize(aliases[key]);
       const names = [key, alias].filter(Boolean);
-      const booking = names.map(name => bookingNames.get(name)).find(Boolean);
+      const pattern = key.includes('�') && key.replace(/�/gu,'').length>=12
+        ? new RegExp('^'+key.split(/�+/u).map(part=>part.replace(/[.*+?^$${}()|[\]\\]/g,'\\$&')).join('.{1,8}')+'$','u')
+        : null;
+      const repaired = pattern ? new Set([...bookingNames].filter(([label])=>pattern.test(label)).flatMap(([,ids])=>[...ids])) : null;
+      const booking = names.map(name => bookingNames.get(name)).find(Boolean) ?? (repaired?.size ? repaired : null);
       const local = names.map(name => directoryNames.get(name)).find(Boolean);
       const matches = booking ?? local;
       if (!matches) return { issue: 'no_match' };
@@ -127,7 +131,7 @@
         check: ratio(revenue, priced.length), count: row.confirmedVisits.length || null,
         financeCount: row.payroll.length, unpriced: row.payroll.length - priced.length,
         duration: average(visitMinutes) ?? row.manualMinutes ?? row.standardMinutes, actualDurations: visitMinutes.length,
-        matchedDurations: matchedMinutes.length, materials: supply, other, completeRevenue, completePayroll,
+        matchedDurations: matchedMinutes.length, matchedMinutesSum:sum(matchedMinutes), materials: supply, other, completeRevenue, completePayroll,
         assessed: costsComplete,
         costQuality: costs[row.id]?.quality ?? null,
         contributionAfterPayroll: completeRevenue && completePayroll ? money(revenue - payrollTotal) : null };
