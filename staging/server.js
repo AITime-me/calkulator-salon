@@ -141,6 +141,27 @@ http.createServer(async (req, res) => {
     const who = actor(req);
     if (req.url === '/api/me') return send(res, who ? 200 : 401, who ? {user:who} : {error:'unauthorized'});
     if (!who) return send(res,401,{error:'unauthorized'});
+    if (req.method === 'GET' && req.url === '/api/analytics/sources') {
+      try {
+        const snapshot = await fs.promises.readFile('/run/studio-analysis/booking.json','utf8');
+        return send(res,200,JSON.parse(snapshot));
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        return send(res,503,{status:'UNAVAILABLE'});
+      }
+    }
+    const assets = {
+      '/analytics/core.js': ['/app/analytics/core.js','application/javascript'],
+      '/analytics/ui.js': ['/app/analytics/ui.js','application/javascript'],
+      '/analytics/styles.css': ['/app/analytics/styles.css','text/css'],
+      '/analytics/excel.min.js': [require.resolve('exceljs/dist/exceljs.min.js'),'application/javascript']
+    };
+    if (req.method === 'GET' && Object.hasOwn(assets,req.url)) {
+      const [filename,type] = assets[req.url];
+      const payload = await fs.promises.readFile(filename);
+      res.writeHead(200,{'content-type':type+'; charset=utf-8','cache-control':'no-store'});
+      return res.end(payload);
+    }
     if (req.url === '/api/state' && req.method === 'GET') { const c=await current(); await audit(who,'read',c.version,null); return send(res,200,c); }
     if (req.url === '/api/state' && req.method === 'PUT') { const b=await body(req); const wanted=Number(req.headers['if-match']); if (!b.storage || !Number.isInteger(wanted)) return send(res,400,{error:'invalid_state'}); const result=await pool.query("UPDATE calculator_document SET storage=$1,version=version+1,updated_at=now() WHERE document_id='current' AND version=$2 RETURNING version,storage",[b.storage,wanted]); if (!result.rowCount) return send(res,409,{error:'version_conflict',current:(await current()).version}); await audit(who,'write',result.rows[0].version,b.storage); return send(res,200,result.rows[0]); }
     if (req.url === '/api/import' && req.method === 'POST') { const b=await body(req); if (!b || !b.storage || typeof b.storage !== 'object') return send(res,400,{error:'invalid_snapshot'}); const digest=hash(JSON.stringify(b.storage)); const client=await pool.connect(); try { await client.query('BEGIN'); const prior=await client.query('SELECT 1 FROM calculator_import WHERE snapshot_sha256=$1',[digest]); if (prior.rowCount) { await client.query('COMMIT'); return send(res,200,{idempotent:true}); } const exists=await client.query("SELECT 1 FROM calculator_document WHERE document_id='current'"); if (exists.rowCount) { await client.query('ROLLBACK'); return send(res,409,{error:'document_exists'}); } const saved=await client.query("INSERT INTO calculator_document(document_id,version,storage) VALUES('current',1,$1) RETURNING version",[b.storage]); await client.query('INSERT INTO calculator_import(snapshot_sha256,imported_by) VALUES($1,$2)',[digest,who]); await client.query('INSERT INTO calculator_audit(actor,action,document_version,payload_sha256) VALUES($1,$2,$3,$4)',[who,'import',saved.rows[0].version,digest]); await client.query('COMMIT'); return send(res,201,{idempotent:false,version:saved.rows[0].version}); } finally { client.release(); } }

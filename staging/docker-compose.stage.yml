@@ -38,6 +38,8 @@ services:
     mem_limit: 256m
     cpus: 0.35
     pids_limit: 96
+    volumes:
+      - ./analytics-data:/run/studio-analysis:ro
     read_only: true
     tmpfs: ["/tmp"]
     security_opt: ["no-new-privileges:true"]

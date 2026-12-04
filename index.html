@@ -1870,6 +1870,7 @@
     }
 
   </style>
+  <link rel="stylesheet" href="analytics/styles.css">
 </head>
 <body>
   <div class="app">
@@ -1893,6 +1894,7 @@
     <nav class="tabs-nav" role="tablist" aria-label="Разделы рабочего кабинета">
       <button type="button" class="tab-btn is-active" role="tab" id="tab-btn-dashboard" data-tab="dashboard" aria-selected="true" aria-controls="tab-dashboard">Дашборд</button>
       <button type="button" class="tab-btn" role="tab" id="tab-btn-operations" data-tab="operations" aria-selected="false" aria-controls="tab-operations">Операции</button>
+      <button type="button" class="tab-btn" role="tab" id="tab-btn-unit" data-tab="unit" aria-selected="false" aria-controls="tab-unit">Юнит-экономика</button>
       <button type="button" class="tab-btn" role="tab" id="tab-btn-analytics" data-tab="analytics" aria-selected="false" aria-controls="tab-analytics">Аналитика</button>
       <button type="button" class="tab-btn" role="tab" id="tab-btn-salaries" data-tab="salaries" aria-selected="false" aria-controls="tab-salaries">Зарплаты</button>
       <button type="button" class="tab-btn" role="tab" id="tab-btn-categories" data-tab="categories" aria-selected="false" aria-controls="tab-categories">Категории</button>
@@ -2058,8 +2060,11 @@
     </div>
     </section>
 
+    <section class="tab-panel" id="tab-unit" role="tabpanel" aria-labelledby="tab-btn-unit" hidden><div id="studio-unit"></div></section>
+
     <!-- Аналитика -->
     <section class="tab-panel" id="tab-analytics" role="tabpanel" aria-labelledby="tab-btn-analytics" hidden>
+    <div id="studio-expenses"></div>
     <div class="card collapsible-block" data-collapsible-id="analyticsBreakdown">
       <button type="button" class="collapsible-header" data-collapsible-header aria-controls="analytics-breakdown-panel">
         <span class="history-toggle-left">
@@ -2086,14 +2091,14 @@
     <div class="card economics-analytics-section collapsible-block" data-collapsible-id="analyticsProfit" id="economics-analytics-card">
       <button type="button" class="collapsible-header" data-collapsible-header aria-controls="economics-analytics-panel">
         <span class="history-toggle-left">
-          <span class="history-toggle-title">Чистая прибыль по процедурам и мастерам</span>
+          <span class="history-toggle-title">Оценка по справочнику акций</span>
           <span class="history-count collapsible-summary" id="collapsible-summary-analyticsProfit"></span>
         </span>
         <span class="collapsible-chevron" aria-hidden="true">▼</span>
       </button>
       <div class="collapsible-panel" data-collapsible-panel id="economics-analytics-panel">
         <div class="collapsible-panel-inner">
-      <p class="section-hint">Ориентировочная аналитика за выбранный месяц. «Факт после ЗП» = выручка − выплата мастеру. «Чистая прибыль по экономике» считается по справочнику экономики процедур для акций.</p>
+      <p class="section-hint">Ориентировочная аналитика за выбранный месяц. «Факт после ЗП» = выручка − выплата мастеру. Оценка по справочнику акций основана на заданных процентах и суммах, а не на подтверждённых затратах.</p>
       <div id="economics-analytics-warnings"></div>
       <div id="economics-analytics-summary"></div>
       <div class="promo-filters economics-analytics-filters">
@@ -2677,6 +2682,8 @@
 
   <div class="toast-container" id="toast-container"></div>
 
+  <script src="analytics/core.js"></script>
+  <script src="analytics/ui.js"></script>
   <script>
     // ─── Константы ───────────────────────────────────────────────
     const STORAGE_KEY = 'salon-budget-operations';
@@ -2685,7 +2692,7 @@
     const BACKUP_FORMAT_VERSION = 2;
     const THEME_STORAGE_KEY = 'salon-budget-theme';
     const TAB_STORAGE_KEY = 'salon-budget-active-tab';
-    const VALID_TABS = ['dashboard', 'operations', 'analytics', 'salaries', 'categories', 'promotions', 'okr', 'archive', 'settings'];
+    const VALID_TABS = ['dashboard', 'operations', 'analytics', 'unit', 'salaries', 'categories', 'promotions', 'okr', 'archive', 'settings'];
     const CATEGORY_FOT = 'Фонд оплаты труда';
     const CATEGORY_RENT = 'Аренда';
     const PAYROLL_SERVICE_KEY = 'salon-budget-payroll-service-entries';
@@ -4051,7 +4058,10 @@
       });
     }
 
+    let renderStudioAnalysis = () => {};
+
     function renderAll() {
+      renderStudioAnalysis();
       renderSummary();
       renderHistory();
       renderBreakdown();
@@ -4915,7 +4925,7 @@
           <div class="csv-preview-stat"><span class="label">Выручка по процедурам</span><span class="value">${formatMoney(summary.totalServiceRevenue)}</span></div>
           <div class="csv-preview-stat"><span class="label">Начислено мастерам</span><span class="value">${formatMoney(summary.totalMasterPayout)}</span></div>
           <div class="csv-preview-stat"><span class="label">Факт после ЗП</span><span class="value${summary.totalFactProfitAfterSalary < 0 ? ' payroll-masters-profit-negative' : ''}">${formatMoney(summary.totalFactProfitAfterSalary)}</span></div>
-          <div class="csv-preview-stat"><span class="label">Чистая прибыль по экономике</span><span class="value">${formatMoney(summary.totalEconomicsCleanProfit)}</span></div>
+          <div class="csv-preview-stat"><span class="label">Оценка по правилам акций</span><span class="value">${formatMoney(summary.totalEconomicsCleanProfit)}</span></div>
           <div class="csv-preview-stat"><span class="label">Процедур без экономики</span><span class="value">${summary.missingEconomicsCount}</span></div>
           <div class="csv-preview-stat"><span class="label">Процедур с нулевой выручкой</span><span class="value">${summary.zeroRevenueCount}</span></div>
         </div>
@@ -4945,7 +4955,7 @@
           <th class="num">Выручка</th>
           <th class="num">Начислено мастеру</th>
           <th class="num">Факт после ЗП</th>
-          <th class="num">Чистая прибыль по экономике</th>
+          <th class="num">Оценка по правилам акций</th>
           <th class="num">Средняя чистая прибыль</th>
           <th class="num">Рентабельность</th>
         `,
@@ -4986,7 +4996,7 @@
           <th class="num">Выручка</th>
           <th class="num">Начислено мастерам</th>
           <th class="num">Факт после ЗП</th>
-          <th class="num">Чистая прибыль по экономике</th>
+          <th class="num">Оценка по правилам акций</th>
           <th>Правило прибыли</th>
           <th class="num">Рентабельность</th>
         `,
@@ -4997,7 +5007,7 @@
 
       updateCollapsibleSummary('analyticsProfit',
         `${summary.totalServiceRevenue > 0 || summary.totalMasterPayout > 0
-          ? formatMoney(summary.totalEconomicsCleanProfit) + ' чистой прибыли'
+          ? formatMoney(summary.totalEconomicsCleanProfit) + ' по оценке акций'
           : 'нет данных'}`
       );
       updateCollapsibleSummary('analyticsByProcedures',
@@ -7784,6 +7794,16 @@
       initPromoEconomics();
       initEconomicsAnalytics();
       initCollapsibleBlocks();
+      if (window.StudioAnalysis) {
+        renderStudioAnalysis = window.StudioAnalysis.setup({
+          data: () => ({ operations, entries: payrollServiceEntries, directory: procedures, aliases: PROCEDURE_ALIASES,
+            promo: promoProcedureEconomics, payroll: calculatePayroll, fotLabel: CATEGORY_FOT }),
+          months: getAllBudgetMonthKeys,
+          summary: calculateManagementSummary,
+          monthLabel: formatMonthLabel,
+          lastDay: getLastDayOfMonth
+        });
+      }
 
       renderAll();
     }
