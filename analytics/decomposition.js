@@ -190,8 +190,10 @@
     const shifts=num(options.shifts)??manager.managerShifts;
     const managerRate=paidDays>0?manager.managerRevenuePercent/100/paidDays*shifts:0;
     const baselineRate=paidDays>0?manager.managerRevenuePercent/100/paidDays*manager.managerShifts:0;
-    const historicRate=(ratio(period.acquiring+period.taxes,period.revenue)??0)*
-      (period.productRevenue>0?(ratio(period.serviceRevenue,period.summary.totalIncome)??0):1);
+    const serviceWeight=period.productRevenue>0?(ratio(period.serviceRevenue,period.summary.totalIncome)??0):1;
+    const taxRate=(ratio(period.taxes,period.revenue)??0)*serviceWeight;
+    const acquiringRate=(ratio(period.acquiring,period.revenue)??0)*serviceWeight;
+    const historicRate=taxRate+acquiringRate;
     const fixedExtra=(num(options.extra)??0)+(num(options.ad)??0);
     const shiftDelta=(shifts-manager.managerShifts)*manager.managerShiftRate;
     if (shifts<0||shifts>paidDays||fixedExtra<0) return null;
@@ -204,7 +206,9 @@
       const fixed=chosen==='observed'?baselinePay:chosen==='fixed'||chosen==='mixed'?num(values.fixed):0;
       if([price,qty,materials,rate,fixed].some(v=>v==null||v<0)||!Number.isInteger(qty)||rate>100||base.margin==null||base.overhead==null) return null;
       const revenue=price*qty;
-      const payout=(fixed+price*rate/100)*qty;
+      const percentPay=price*rate/100;
+      const payPerSale=fixed+percentPay;
+      const payout=payPerSale*qty;
       const other=(managerRate+historicRate)*revenue;
       const margin=revenue-payout-materials*qty-other;
       const baselineMargin=base.revenue-base.payout-base.materials-base.revenue*(baselineRate+historicRate);
@@ -223,7 +227,13 @@
         Math.max(0,(fixed+materials+(effectiveFixed+result)/qty)/(1-rate/100-managerRate-historicRate)):null;
       const same=qFor(base.profit);
       const materialLimit=qty>0?price*(1-rate/100-managerRate-historicRate)-fixed-effectiveFixed/qty:null;
-      details.push({base,revenue,qty,payout,other,materialCost:materials*qty,margin,profit,incremental,baselineMargin,
+      details.push({base,price,revenue,qty,payout,other,materials,materialCost:materials*qty,margin,profit,incremental,baselineMargin,
+        fixedPay:fixed,percentPay,payPerSale,managerPerSale:price*managerRate,taxPerSale:price*taxRate,
+        acquiringPerSale:price*acquiringRate,effectiveFixed,calibration,
+        assignedAd:rows.length===1?(num(options.ad)??0):null,
+        maxAd:Math.max(0,incremental-(rows.length===1?scenarioExtras-(num(options.ad)??0):0)),
+        requiredIncrease:same==null?null:Math.max(0,same-base.observed),
+        positiveQty:variablePerSale>0?Math.max(0,Math.floor(effectiveFixed/variablePerSale+1e-9)+1):null,
         variablePerSale,variableCost:payout+other+materials*qty,hours:duration>0?duration*qty/60:null,
         unit:ratio(profit,qty),hour:ratio(profit,duration>0?duration*qty/60:null),same,
         even:qFor(0),targetQty,priceEven:priceFor(0),priceTarget:priceFor(target*qty),

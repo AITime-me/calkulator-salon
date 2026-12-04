@@ -285,6 +285,30 @@
         fixed:core.ratio(row.payout,row.observed)??'',rate:'',duration:row.duration??'',target:0};
     }
 
+    function payControls(group, values, edited) {
+      const price=core.num(values.price);
+      const fixed=core.num(values.fixed);
+      const rate=core.num(values.rate);
+      const percentMode=values.payMode==='percent';
+      const mixed=values.payMode==='mixed';
+      const observed=values.payMode==='observed';
+      const amount=percentMode?(price==null||rate==null?null:price*rate/100):fixed;
+      const shownRate=observed?(price>0&&fixed!=null?fixed/price*100:null):rate;
+      group.querySelector('[data-rate-control]').hidden=values.payMode==='fixed';
+      group.querySelector('[data-pay-label]').textContent=percentMode?'Выплата мастеру, ₽':mixed?'Фиксированная часть, ₽':'Фиксированная выплата, ₽';
+      for (const [name,value] of [['fixed',amount],['rate',shownRate]]) {
+        for(const input of group.querySelectorAll('input[name="'+name+'"]')) {
+          if(input===edited)continue;
+          if(input.type==='range'&&name==='fixed'&&value>Number(input.max))input.max=Math.ceil(value*1.2);
+          input.value=value==null?'':core.money(value);
+        }
+      }
+      const hint=group.querySelector('[data-pay-info]');
+      hint.textContent=observed?'Используется средняя фактическая выплата. Ввод процента или суммы меняет правило только в сценарии.':
+        mixed?'Фиксированная часть '+cash(fixed)+' + процентная часть '+cash(price==null||rate==null?null:price*rate/100):
+        values.payMode==='fixed'?'Доля выплаты в цене: '+percent(core.ratio(fixed,price))+'. Сумма при изменении цены не меняется.':'';
+    }
+
     function renderScenario(months) {
       const p=monthData();
       const rows=p.view(state.master,state.category).filter(row=>row.observed>0&&row.profit!=null);
@@ -295,11 +319,13 @@
         forms.set(first.id,initial(first));
       }
       const control=(label,key,value,step=1)=>field(label,'<input type="number" data-global="'+key+'" min="0" step="'+step+'" value="'+escape(value)+'">');
-      const slider=(label,key,value,baseline,step)=>{
+      const slider=(label,key,value,baseline,step,minimum=1,cap=null)=>{
         const displayed=core.money(value);
-        return '<label class="sa-slider"><span>'+label+'</span><input type="number" min="0" step="'+step+
+        return '<label class="sa-slider"'+(key==='rate'?' data-rate-control':'')+'><span'+
+          (key==='fixed'?' data-pay-label':'')+'>'+label+'</span><input type="number" min="0"'+
+          (cap==null?'':' max="'+cap+'"')+' step="'+step+
           '" name="'+key+'" value="'+escape(displayed)+'"><input type="range" name="'+key+'" min="0" max="'+
-          Math.max(1,Math.ceil(Math.max(displayed,baseline)*2))+'" step="'+step+'" value="'+escape(displayed)+
+          (cap??Math.max(minimum,Math.ceil(Math.max(displayed,baseline)*2)))+'" step="'+step+'" value="'+escape(displayed)+
           '" aria-label="'+label+' — бегунок"></label>';
       };
       modelPanel.innerHTML='<section class="card sa-panel"><div class="sa-head"><h2>Моделирование цены и продаж</h2>'+
@@ -321,21 +347,22 @@
             ' материалы / запись · '+number(row.duration)+' мин</div>'+
             '<div class="sa-base-line">Маржинальный доход '+cash(row.margin)+' · расчётная прибыль '+signed(row.profit)+' · '+signed(row.perSale)+' / процедура</div>'+
             '<div class="sa-sliders">'+slider('Новая цена, ₽','price',values.price,row.check,.01)+
-              slider('Продажи за месяц','count',values.count,row.observed,1)+slider('Материалы / процедура, ₽','materials',values.materials,row.materialsPerSale,.01)+'</div>'+
-            '<details class="sa-note"><summary>Оплата мастера и длительность</summary><div class="sa-filters">'+
+              slider('Продажи за месяц','count',values.count,row.observed,1,50)+slider('Материалы / процедура, ₽','materials',values.materials,row.materialsPerSale,.01)+'</div>'+
+            '<div class="sa-filters sa-pay-controls">'+
             field('Правило выплаты','<select name="payMode">'+
               [['observed','Средняя фактическая выплата'],['percent','Процент от цены'],['fixed','Фиксированная выплата'],['mixed','Фикс + процент']]
                 .map(([key,label])=>option(key,label,values.payMode)).join('')+'</select>')+
-            field('Процент мастера','<input type="number" name="rate" min="0" max="100" step=".01" value="'+escape(core.money(values.rate))+'">')+
-            field('Сумма мастеру, ₽','<input type="number" name="fixed" min="0" step=".01" value="'+escape(core.money(values.fixed))+'">')+
-            field('Минуты','<input type="number" name="duration" min="1" step="1" value="'+escape(values.duration)+'">')+
-            '</div><p class="sa-muted">Средняя выплата используется как фиксированное допущение, а не как установленная ставка.</p></details>'+
+            field('Длительность, мин','<input type="number" name="duration" min="1" step="1" value="'+escape(values.duration)+'">')+
+            '</div><div class="sa-sliders">'+slider('Процент мастера','rate',values.rate,0,.01,1,100)+
+            slider('Выплата мастеру, ₽','fixed',values.fixed,500,.01)+'</div><p class="sa-muted" data-pay-info></p>'+
+            '<div data-model-result></div>'+
             (forms.size>1?'<button class="sa-button sa-subtle" type="button" data-remove-scenario="'+escape(id)+'">Убрать из сценария</button>':'')+
             '</fieldset>';
         }).join('')+
-        '<div id="sa-scenario-total" aria-live="polite"></div><section class="sa-block"><h3>Границы выгодности</h3>'+
-        '<div class="sa-filters">'+field('Целевая прибыль с процедуры, ₽','<input type="number" name="target" min="0" step=".01" data-global="target" value="'+escape(state.target??0)+'">')+
-        '</div><div id="sa-scenario-bounds"></div></section></section>';
+        '<div id="sa-scenario-total" aria-live="polite"></div></section>';
+      for(const group of modelPanel.querySelectorAll('[data-model-id]')) {
+        payControls(group,forms.get(group.dataset.modelId));
+      }
       updateScenario(p,data);
     }
 
@@ -343,40 +370,88 @@
       if(!document.getElementById('sa-scenario-total'))return;
       if(!period)period=monthData();
       if(!data)data=new Map(period.view(state.master,state.category).map(row=>[row.id,row]));
-      const chosen=[...forms.entries()].filter(([id])=>data.has(id)).map(([id,values])=>({base:data.get(id),values:{...values,target:state.target??0}}));
+      const chosen=[...forms.entries()].filter(([id])=>data.has(id)).map(([id,values])=>({base:data.get(id),values}));
       const result=D.scenario(period,chosen,{ad:state.ad,extra:state.extra,shifts:state.shifts});
       const panel=modelPanel.querySelector('#sa-scenario-total');
-      const bounds=modelPanel.querySelector('#sa-scenario-bounds');
-      if(!result||!chosen.length){panel.innerHTML='<p>Выберите услугу с сопоставимыми данными и заполните допустимые параметры сценария.</p>';bounds.innerHTML='';return;}
-      panel.innerHTML='<section class="sa-block"><h3>Результат</h3>'+
+      const groups=[...modelPanel.querySelectorAll('[data-model-id]')];
+      if(!result||!chosen.length){
+        panel.innerHTML='<p>Выберите услугу и заполните допустимые параметры сценария.</p>';
+        for(const group of groups)group.querySelector('[data-model-result]').replaceChildren();
+        return;
+      }
+      for(const [index,row] of result.details.entries()){
+        const slot=groups[index].querySelector('[data-model-result]');
+        const target=slot.querySelector('[name="target"]');
+        const active=target===document.activeElement;
+        slot.innerHTML=modelEconomics(row,result)+volumeChart(row)+modelBounds(row);
+        if(active)slot.querySelector('[name="target"]').replaceWith(target);
+        if(active)target.focus({preventScroll:true});
+      }
+      panel.innerHTML='<section class="sa-block"><h3>Итог по студии</h3>'+
         metrics([['Прогноз прибыли студии',cash(result.profit)],['Изменение прибыли студии',classValue(result.profitDelta)],
-          ['Прогноз рентабельности',percent(result.profitRate)],['Необходимые часы по сценарию',number(result.details.every(x=>x.hours!=null)?core.sum(result.details.map(x=>x.hours)):null)]])+
-        '<p>Выручка выбранных услуг: '+cash(result.oldSales)+' → <b>'+cash(result.newSales)+'</b> · изменение переменных затрат: '+signed(result.variableDelta)+
-        ' · условный эффект за год: '+signed(result.annual)+'.</p>'+
-        '<p>Дополнительные расходы: '+cash(result.fixedExtra)+' · изменение оплаты смен: '+signed(result.shiftDelta)+
-        ' · процент менеджера всего после изменений: '+cash(result.managerPercent)+
-        ' · изменение потребности во времени: '+number(result.hoursDelta)+' ч.</p>'+
-        result.details.map(row=>{
-          const max=Math.max(Math.abs(row.base.profit),Math.abs(row.profit),1);
-          return '<section class="sa-detail"><h4>'+escape(row.base.name)+'</h4><div class="sa-bar-list">'+
-            [['Текущая прибыль',row.base.profit],['После изменений',row.profit]].map(([label,v])=>
-              '<div class="sa-bar-row"><span>'+label+'</span><div class="sa-meter"><i class="'+(v<0?'minus':'plus')+
-              '" style="--portion:'+Math.abs(v)/max*100+'%"></i></div>'+classValue(v)+'</div>').join('')+'</div>'+
-            metrics([['Новая выручка',cash(row.revenue)],['Переменные расходы',cash(row.variableCost)],['Маржинальный доход',cash(row.margin)],
-              ['Расчётная прибыль с записи',signed(row.unit)],['Расчётная прибыль на час',signed(row.hour)]])+'</section>';
-        }).join('')+
-        '<p class="sa-muted">Историческая доля эквайринга и налогов: '+percent(result.historyRate)+
-        '. Часы меняют загрузку и показатели на час, но не сами продажи. Общий пул не пересчитывается на каждую добавленную продажу.</p></section>';
-      bounds.innerHTML=result.details.map(row=>'<div class="sa-detail"><h4>'+escape(row.base.name)+'</h4>'+
-        '<dl class="sa-bridge"><div><dt>Минимальная цена</dt><dd>'+cash(row.priceEven)+'</dd></div><div><dt>Цена для цели</dt><dd>'+
-        cash(row.priceTarget)+'</dd></div><div><dt>Предел материалов на запись</dt><dd>'+signed(row.materialLimit)+'</dd></div>'+
-        '<div><dt>Записей для прежнего результата</dt><dd>'+number(row.same)+'</dd></div>'+
-        '<div><dt>Записей для безубыточности</dt><dd>'+number(row.even)+'</dd></div>'+
-        '<div><dt>Записей для целевой прибыли</dt><dd>'+number(row.targetQty)+'</dd></div>'+
-        '<div><dt>Допустимо потерять после изменения цены</dt><dd>'+number(row.lost)+'</dd></div></dl></div>').join('')+
-        '<p>Предел дополнительного бюджета продвижения при заданном объёме: <b>'+cash(result.maxAd)+
-        '</b>. Это граница, а не прогноз спроса.</p>'+
-        (result.details.length>1?'<p class="sa-muted">Границы по услугам без деления общего дополнительного бюджета: бюджет вычтен один раз из результата студии.</p>':'');
+          ['Прогноз рентабельности',percent(result.profitRate)],['Эффект за год при тех же условиях',signed(result.annual)]])+
+        '<p>Выручка выбранных услуг: '+cash(result.oldSales)+' → '+cash(result.newSales)+
+        ' · изменение переменных затрат: '+signed(result.variableDelta)+' · изменение рабочего времени: '+number(result.hoursDelta)+' ч.</p>'+
+        (groups.length>1?'<p>Общий рекламный бюджет и другие дополнительные расходы ('+cash(result.fixedExtra)+
+          ') учтены один раз в прогнозе студии, а не распределены по услугам. Общий предел рекламы: '+cash(result.maxAd)+'.</p>':'')+
+        '</section>';
+    }
+
+    function modelEconomics(row,result) {
+      const lines=(items)=>'<dl class="sa-bridge">'+items.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+value+'</dd></div>').join('')+'</dl>';
+      const common=core.ratio(row.base.overhead,row.qty);
+      return '<section class="sa-block"><h3>Экономика одной процедуры</h3>'+
+        metrics([['Остаётся с каждой дополнительной продажи',classValue(row.variablePerSale)],
+          ['Расчётная прибыль с процедуры',classValue(row.unit)],['Расчётная прибыль на час',signed(row.hour)]])+
+        lines([['Сценарная цена',cash(row.price)],['Мастер',cash(row.payPerSale)+' · '+percent(core.ratio(row.payPerSale,row.price))],
+          ['Материалы',cash(row.materials)],['Переменная оплата менеджера',cash(row.managerPerSale)],
+          ['Налоги · историческая доля',cash(row.taxPerSale)],['Эквайринг · историческая доля',cash(row.acquiringPerSale)],
+          ['Общие расходы на процедуру',cash(common)]])+
+        '</section><section class="sa-block"><h3>Экономика за месяц</h3>'+
+        metrics([['Расчётная прибыль услуги',classValue(row.profit)],['Изменение относительно факта',classValue(row.profit-row.base.profit)],
+          ['Прогноз прибыли всей студии',cash(result.profit)]])+
+        lines([['Процедуры',number(row.qty)],['Выручка',cash(row.revenue)],['Мастерам',cash(row.payout)],['Материалы',cash(row.materialCost)],
+          ['Остальные переменные расходы',cash(row.other)],['Распределённые общие расходы',cash(row.base.overhead)],
+          ['Дополнительная реклама',row.assignedAd==null?'В общем итоге':cash(row.assignedAd)],
+          ['Сверка и прочие поправки',signed(row.effectiveFixed-row.base.overhead-(row.assignedAd??0))]])+'</section>';
+    }
+
+    function volumeChart(row) {
+      const volumes=[...new Set([0,1,row.qty,10,row.positiveQty].filter(v=>v!=null&&v<=Math.max(50,row.qty*2)))].sort((a,b)=>a-b);
+      const max=Math.max(10,row.qty+1,...volumes);
+      const profit=qty=>qty*row.variablePerSale-row.effectiveFixed;
+      const low=Math.min(0,profit(0),profit(max));
+      const high=Math.max(0,profit(0),profit(max));
+      const x=qty=>68+qty/max*510;
+      const y=value=>139-(value-low)/(high-low||1)*108;
+      return '<section class="sa-block"><h3>Как объём влияет на прибыль</h3>'+
+        '<svg class="sa-volume" viewBox="0 0 600 182" role="img" aria-label="Расчётная прибыль за месяц по объёму процедур">'+
+        '<text x="8" y="17">Прибыль, ₽</text><path class="sa-axis" d="M68 29V144H578"/>'+
+        '<line class="sa-zero" x1="68" x2="578" y1="'+y(0)+'" y2="'+y(0)+'"/>'+
+        '<text x="56" y="'+(y(0)+4)+'" text-anchor="end">0 ₽</text>'+
+        '<line class="sa-volume-line" x1="68" x2="578" y1="'+y(profit(0))+'" y2="'+y(profit(max))+'"/>'+
+        '<line class="sa-zero" x1="'+x(row.qty)+'" x2="'+x(row.qty)+'" y1="'+y(row.profit)+'" y2="144"/>'+
+        '<circle cx="'+x(row.qty)+'" cy="'+y(row.profit)+'" r="5"/>'+
+        '<text x="68" y="160">0</text><text x="578" y="160" text-anchor="end">'+number(max)+'</text>'+
+        '<text x="578" y="177" text-anchor="end">Процедуры</text></svg>'+
+        '<p>Выбрано: <b>'+number(row.qty)+'</b> · '+classValue(row.profit)+
+        ' · выход в плюс: <b>'+ (row.positiveQty==null?'не достигается при росте объёма':number(row.positiveQty)+' процедур')+'</b></p>'+
+        '<div class="sa-filters">'+volumes.map(qty=>'<span>'+number(qty)+' → '+classValue(profit(qty))+'</span>').join('')+'</div>'+
+        '<p class="sa-muted">Одна дополнительная продажа: '+classValue(row.variablePerSale)+'. Линия — расчёт, не прогноз спроса.</p></section>';
+    }
+
+    function modelBounds(row) {
+      return '<section class="sa-block"><h3>Границы выгодности</h3>'+
+        field('Целевая прибыль с процедуры, ₽','<input type="number" name="target" min="0" step=".01" value="'+escape(forms.get(row.base.id).target??0)+'">')+
+        '<dl class="sa-bridge"><div><dt>Минимальная безубыточная цена</dt><dd>'+cash(row.priceEven)+'</dd></div>'+
+        '<div><dt>Цена для цели</dt><dd>'+cash(row.priceTarget)+'</dd></div>'+
+        '<div><dt>Предел материалов на процедуру</dt><dd>'+signed(row.materialLimit)+'</dd></div>'+
+        '<div><dt>Процедур для прежнего результата</dt><dd>'+number(row.same)+'</dd></div>'+
+        '<div><dt>Процедур для безубыточности</dt><dd>'+number(row.even)+'</dd></div>'+
+        '<div><dt>Процедур для целевой прибыли</dt><dd>'+number(row.targetQty)+'</dd></div>'+
+        '<div><dt>'+ (row.requiredIncrease>0?'Нужно добавить для прежнего результата':'Можно потерять без ухудшения')+
+        '</dt><dd>'+number(row.requiredIncrease>0?row.requiredIncrease:row.lost)+'</dd></div>'+
+        '<div><dt>Предел дополнительных расходов на продвижение</dt><dd>'+cash(row.maxAd)+'</dd></div></dl></section>';
     }
 
     function renderExpenses(months) {
@@ -668,12 +743,29 @@
         const input=event.target;
         const id=input.closest('[data-model-id]')?.dataset.modelId;
         const global=input.dataset.global;
-        if(global)state[global]=input.value;
-        else if(id&&forms.has(id)&&input.name) forms.get(id)[input.name]=input.value;
-        else return;
         const group=id?input.closest('[data-model-id]'):modelPanel;
+        if(global)state[global]=input.value;
+        else if(id&&forms.has(id)&&input.name){
+          const values=forms.get(id);
+          const key=input.name;
+          const price=core.num(values.price);
+          if(key==='rate'&&values.payMode==='observed')values.payMode='percent';
+          if(key==='fixed'&&values.payMode==='observed')values.payMode='fixed';
+          if(key==='payMode'&&values.payMode!==input.value){
+            if(input.value==='percent'&&core.num(values.rate)==null&&price>0)values.rate=core.money(values.fixed/price*100);
+            if(input.value==='mixed'&&values.payMode!=='mixed'){values.rate=0;}
+          }
+          if(key==='fixed'&&values.payMode==='percent'){
+            const amount=core.num(input.value);
+            values.rate=price>0&&amount!=null?amount/price*100:'';
+          }else values[key]=input.value;
+          if(key==='payMode'||key==='price'||key==='rate'||key==='fixed'){
+            group.querySelector('[name="payMode"]').value=values.payMode;
+            payControls(group,values,input);
+          }
+        }else return;
         const target=global?'[data-global="'+global+'"]':'[name="'+input.name+'"]';
-        for(const other of group.querySelectorAll(target))if(other!==input) {
+        for(const other of group.querySelectorAll(target))if(other!==input&&!['fixed','rate'].includes(input.name)){
           if(other.type==='range'&&Number(input.value)>Number(other.max))other.max=Math.ceil(Number(input.value)*1.2);
           other.value=input.value;
         }

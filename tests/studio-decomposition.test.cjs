@@ -86,3 +86,25 @@ test('price, volume and multi-service scenarios change only incremental costs', 
   assert.equal(both.hoursDelta, null);
   assert.equal(JSON.stringify([entries, operations]), baseline);
 });
+
+test('the unit contribution explains the monthly volume curve in each payment mode', () => {
+  const { period } = fixture();
+  const [base] = period.view().sort((a,b) => b.observed-a.observed);
+  const calculate = (payMode, count, options, price = 1200) => scenario(period,
+    [{ base, values: { price, count, materials: base.materialsPerSale, duration: 45,
+      payMode, rate: 40, fixed: 300 } }], options).details[0];
+  const first = calculate('percent', 1);
+  const second = calculate('percent', 2);
+  const tenth = calculate('percent', 10);
+  assert.equal(second.payPerSale, 480);
+  assert.equal(second.payout, 960);
+  assert.equal(money(second.profit-first.profit), money(second.variablePerSale));
+  assert.equal(money(tenth.profit-second.profit), money(8*second.variablePerSale));
+  assert.equal(money(second.payPerSale + second.materials + second.managerPerSale +
+    second.taxPerSale + second.acquiringPerSale + second.variablePerSale), second.price);
+  assert.equal(calculate('fixed', 2, {}, 1400).payPerSale, 300);
+  assert.equal(calculate('mixed', 2).payPerSale, 780);
+  assert.equal(money(second.profit-calculate('percent', 2, { ad: 100 }).profit), 100);
+  assert.equal(calculate('percent', 2, { ad: 100 }).assignedAd, 100);
+  assert.ok(first.positiveQty >= first.even);
+});

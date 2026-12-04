@@ -96,3 +96,11 @@
 .sa-slider input[type=number]{font-size:16px;padding:6px;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:6px}
 .sa-slider input[type=range]{grid-column:1/-1;min-height:26px}
 @media(max-width:600px){.sa-bar-row{grid-template-columns:minmax(0,1fr) auto auto;gap:6px}.sa-bar-row .sa-meter{grid-row:2;grid-column:1/-1}.sa-bar-row .sa-bar-title{min-width:0}.sa-kpis strong{font-size:1.16rem}.sa-map-legend{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.sa-pay-controls{margin-top:1rem}
+.sa-slider[hidden]{display:none}
+.sa-volume{width:100%;max-width:710px;height:auto;display:block;color:inherit}
+.sa-volume text{fill:currentColor;font-size:12px}
+.sa-axis,.sa-zero{fill:none;stroke:currentColor;opacity:.38}
+.sa-zero{stroke-dasharray:5 4}
+.sa-volume-line{stroke:#6086ed;stroke-width:2.5}
+.sa-volume circle{fill:#6086ed;stroke:currentColor}
