@@ -1894,7 +1894,8 @@
     <nav class="tabs-nav" role="tablist" aria-label="Разделы рабочего кабинета">
       <button type="button" class="tab-btn is-active" role="tab" id="tab-btn-dashboard" data-tab="dashboard" aria-selected="true" aria-controls="tab-dashboard">Дашборд</button>
       <button type="button" class="tab-btn" role="tab" id="tab-btn-operations" data-tab="operations" aria-selected="false" aria-controls="tab-operations">Операции</button>
-      <button type="button" class="tab-btn" role="tab" id="tab-btn-unit" data-tab="unit" aria-selected="false" aria-controls="tab-unit">Юнит-экономика</button>
+      <button type="button" class="tab-btn" role="tab" id="tab-btn-unit" data-tab="unit" aria-selected="false" aria-controls="tab-unit">Экономика услуг</button>
+      <button type="button" class="tab-btn" role="tab" id="tab-btn-model" data-tab="model" aria-selected="false" aria-controls="tab-model">Моделирование цены и продаж</button>
       <button type="button" class="tab-btn" role="tab" id="tab-btn-analytics" data-tab="analytics" aria-selected="false" aria-controls="tab-analytics">Аналитика</button>
       <button type="button" class="tab-btn" role="tab" id="tab-btn-salaries" data-tab="salaries" aria-selected="false" aria-controls="tab-salaries">Зарплаты</button>
       <button type="button" class="tab-btn" role="tab" id="tab-btn-categories" data-tab="categories" aria-selected="false" aria-controls="tab-categories">Категории</button>
@@ -2061,6 +2062,7 @@
     </section>
 
     <section class="tab-panel" id="tab-unit" role="tabpanel" aria-labelledby="tab-btn-unit" hidden><div id="studio-unit"></div></section>
+    <section class="tab-panel" id="tab-model" role="tabpanel" aria-labelledby="tab-btn-model" hidden><div id="studio-model"></div></section>
 
     <!-- Аналитика -->
     <section class="tab-panel" id="tab-analytics" role="tabpanel" aria-labelledby="tab-btn-analytics" hidden>
@@ -2684,6 +2686,7 @@
 
   <script src="analytics/core.js"></script>
   <script src="analytics/profit.js"></script>
+  <script src="analytics/decomposition.js"></script>
   <script src="analytics/ui.js"></script>
   <script>
     // ─── Константы ───────────────────────────────────────────────
@@ -2693,7 +2696,7 @@
     const BACKUP_FORMAT_VERSION = 2;
     const THEME_STORAGE_KEY = 'salon-budget-theme';
     const TAB_STORAGE_KEY = 'salon-budget-active-tab';
-    const VALID_TABS = ['dashboard', 'operations', 'analytics', 'unit', 'salaries', 'categories', 'promotions', 'okr', 'archive', 'settings'];
+    const VALID_TABS = ['dashboard', 'operations', 'analytics', 'unit', 'model', 'salaries', 'categories', 'promotions', 'okr', 'archive', 'settings'];
     const CATEGORY_FOT = 'Фонд оплаты труда';
     const CATEGORY_RENT = 'Аренда';
     const PAYROLL_SERVICE_KEY = 'salon-budget-payroll-service-entries';
@@ -7804,7 +7807,8 @@
           months: getAllBudgetMonthKeys,
           summary: calculateManagementSummary,
           monthLabel: formatMonthLabel,
-          lastDay: getLastDayOfMonth
+          lastDay: getLastDayOfMonth,
+          openModel: () => { switchTab('model'); window.scrollTo(0,0); }
         });
       }
 

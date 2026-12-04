@@ -57,3 +57,42 @@
 .sa-x{color:var(--text-muted);font-size:.75rem}
 .sa-plot-key{display:flex;gap:6px 10px;flex-wrap:wrap;font-size:.82rem}
 #sa-terms input{width:130px;max-width:100%;font-size:16px}
+/* Studio decision dashboards */
+.sa-block{border-top:1px solid var(--border);padding:16px 0 8px;min-width:0}
+.sa-block+.sa-block{margin-top:8px}
+.sa-block-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+.sa-kpis strong{font-size:clamp(1.18rem,2.5vw,1.85rem);font-weight:760}
+.sa-kpis small{margin-top:7px}
+.sa-money-map{height:22px;display:flex;gap:2px;overflow:hidden;border-radius:7px;background:var(--bg);margin:10px 0}
+.sa-money-map i,.sa-map-legend i{display:block;height:100%;background:var(--part,#999)}
+[data-kind=masters]{--part:#586ab6}[data-kind=payroll]{--part:#7890c5}
+[data-kind=materials]{--part:#c29761}[data-kind=other]{--part:#9297a7}[data-kind=result]{--part:#4d9a78}
+.sa-map-legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:8px;margin-bottom:10px}
+.sa-map-legend button{display:grid;grid-template-columns:12px minmax(0,1fr);gap:3px 7px;text-align:left;padding:8px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:8px;cursor:pointer;font:inherit;font-size:.8rem}
+.sa-map-legend button[aria-pressed=true],.sa-switch button[aria-pressed=true]{border-color:var(--primary);background:var(--bg);color:var(--primary)}
+.sa-map-legend i{width:8px;height:8px;border-radius:50%;align-self:center}
+.sa-map-legend b,.sa-map-legend small{grid-column:2}
+.sa-map-detail,.sa-base-line{background:var(--bg);border-radius:8px;padding:8px 11px;margin-top:8px;font-size:.86rem}
+.sa-map-detail dl,.sa-bridge{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:8px;margin:9px 0}
+.sa-map-detail dl div,.sa-bridge div{padding:7px;border-bottom:1px solid var(--border)}
+.sa-map-detail dd,.sa-bridge dd{margin:4px 0 0;font-weight:710;font-variant-numeric:tabular-nums}
+.sa-map-detail dt,.sa-bridge dt{font-size:.82rem;color:var(--text-muted)}
+.sa-switch{display:flex;gap:4px;flex-wrap:wrap}
+.sa-switch button,.sa-icon-button{padding:6px 9px;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:7px;cursor:pointer;font:inherit;font-size:.79rem}
+.sa-bar-list{display:grid;gap:5px;margin:10px 0}
+.sa-bar-row{display:grid;grid-template-columns:minmax(100px,1.4fr) minmax(35px,1fr) minmax(65px,auto) auto;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);font-size:.87rem}
+.sa-bar-row strong,.sa-bar-row>b{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sa-meter{position:relative;height:12px;background:var(--bg);overflow:hidden;border-radius:4px}
+.sa-meter i{position:absolute;inset:0 auto 0 0;width:var(--portion);background:#4d9a78;border-radius:3px}
+.sa-meter i.minus{background:#b96e72}
+.sa-dual .sa-meter::before{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--border)}
+.sa-dual .sa-meter i.plus{left:50%}.sa-dual .sa-meter i.minus{left:auto;right:50%}
+.sa-positive{color:var(--profit)}.sa-negative-text{color:var(--loss)}
+.sa-model-row{min-width:0;margin:12px 0;padding:12px;border:1px solid var(--border);border-radius:10px}
+.sa-model-row legend{font-weight:760;padding:0 5px}
+.sa-sliders{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:9px}
+.sa-slider{margin:8px 0;display:grid;grid-template-columns:minmax(0,1fr) 6rem;gap:8px;align-items:center;padding:9px 11px;background:var(--bg);border-radius:8px;font-size:.86rem}
+.sa-slider input{min-width:0;width:100%;accent-color:var(--primary)}
+.sa-slider input[type=number]{font-size:16px;padding:6px;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:6px}
+.sa-slider input[type=range]{grid-column:1/-1;min-height:26px}
+@media(max-width:600px){.sa-bar-row{grid-template-columns:minmax(0,1fr) auto auto;gap:6px}.sa-bar-row .sa-meter{grid-row:2;grid-column:1/-1}.sa-bar-row .sa-bar-title{min-width:0}.sa-kpis strong{font-size:1.16rem}.sa-map-legend{grid-template-columns:repeat(2,minmax(0,1fr))}}
