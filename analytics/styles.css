@@ -40,3 +40,4 @@
 @media(max-width:600px){.sa-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.sa-metrics strong{font-size:1rem}.sa-head{gap:5px}.sa-filters{gap:8px}.sa-panel th,.sa-panel td{padding:7px}}
 .sa-note>summary{min-height:36px;line-height:1.3;padding:8px 0;position:relative}
 .sa-panel :is(button,input,select,summary):focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+@media(max-width:600px){.sa-filters input:not([type="checkbox"]),.sa-filters select,.sa-head select{font-size:16px}}

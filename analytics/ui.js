@@ -440,11 +440,11 @@
         }
         if (data.service) {
           state.selected=data.service;render();
-          unit.querySelector('#sa-service-detail')?.scrollIntoView({block:'nearest'});
+          unit.querySelector('#sa-service-detail')?.scrollIntoView({block:'center',behavior:'instant'});
         }
         if (data.expense) {
           state.expenseDetails=data.expense;render();
-          expenses.querySelector('.sa-detail')?.scrollIntoView({block:'nearest'});
+          expenses.querySelector('.sa-detail')?.scrollIntoView({block:'center',behavior:'instant'});
         }
         if ('template' in data) {
           const blob=new Blob(['\uFEFF'+core.importHeader.join(';')+'\r\n'],{type:'text/csv;charset=utf-8'});
