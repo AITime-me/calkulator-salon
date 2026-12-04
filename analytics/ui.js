@@ -285,6 +285,13 @@
         fixed:core.ratio(row.payout,row.observed)??'',rate:'',duration:row.duration??'',target:0};
     }
 
+    function expandRange(input,value) {
+      if(value<=Number(input.max))return;
+      const step=Number(input.step);
+      const min=Number(input.min);
+      input.max=min+Math.ceil((value*1.2-min)/step)*step;
+    }
+
     function payControls(group, values, edited) {
       const price=core.num(values.price);
       const fixed=core.num(values.fixed);
@@ -299,7 +306,7 @@
       for (const [name,value] of [['fixed',amount],['rate',shownRate]]) {
         for(const input of group.querySelectorAll('input[name="'+name+'"]')) {
           if(input===edited)continue;
-          if(input.type==='range'&&name==='fixed'&&value>Number(input.max))input.max=Math.ceil(value*1.2);
+          if(input.type==='range'&&name==='fixed')expandRange(input,value);
           input.value=value==null?'':core.money(value);
         }
       }
@@ -319,14 +326,16 @@
         forms.set(first.id,initial(first));
       }
       const control=(label,key,value,step=1)=>field(label,'<input type="number" data-global="'+key+'" min="0" step="'+step+'" value="'+escape(value)+'">');
-      const slider=(label,key,value,baseline,step,minimum=1,cap=null)=>{
-        const displayed=core.money(value);
+      const slider=(label,key,value,baseline,step,{minimum=step,cap=null,global=false,inputMin=0,rangeMin=0}={})=>{
+        const parsed=core.num(value);
+        const displayed=parsed==null?'':core.money(parsed);
+        const binding=(global?' data-global="':' name="')+key+'"';
+        const maximum=cap??Math.max(minimum,Math.ceil(Math.max(parsed??0,baseline??0)*2/step)*step);
         return '<label class="sa-slider"'+(key==='rate'?' data-rate-control':'')+'><span'+
-          (key==='fixed'?' data-pay-label':'')+'>'+label+'</span><input type="number" min="0"'+
-          (cap==null?'':' max="'+cap+'"')+' step="'+step+
-          '" name="'+key+'" value="'+escape(displayed)+'"><input type="range" name="'+key+'" min="0" max="'+
-          (cap??Math.max(minimum,Math.ceil(Math.max(displayed,baseline)*2)))+'" step="'+step+'" value="'+escape(displayed)+
-          '" aria-label="'+label+' — бегунок"></label>';
+          (key==='fixed'?' data-pay-label':'')+'>'+label+'</span><input type="number" min="'+inputMin+'"'+
+          (cap==null?'':' max="'+cap+'"')+' step="'+(key==='count'?1:'any')+'"'+binding+
+          ' value="'+escape(displayed)+'"><input type="range"'+binding+' min="'+rangeMin+'" max="'+maximum+
+          '" step="'+step+'" value="'+escape(parsed==null?rangeMin:displayed)+'" aria-label="'+label+' — бегунок"></label>';
       };
       modelPanel.innerHTML='<section class="card sa-panel"><div class="sa-head"><h2>Моделирование цены и продаж</h2>'+
         field('Месяц','<select data-field="month">'+monthOptions(months,state.month)+'</select>')+'</div>'+
@@ -334,11 +343,10 @@
         '<div class="sa-filters">'+field('Добавить услугу','<select id="sa-scenario-add"><option value="">Выберите услугу</option>'+
           [...rows].sort((a,b)=>a.name.localeCompare(b.name,'ru')).filter(row=>!forms.has(row.id)).map(row=>option(row.id,row.name,'')).join('')+'</select>')+
           '<button type="button" class="sa-button sa-subtle" data-reset>Сбросить сценарий</button></div>'+
-        '<label class="sa-slider"><span>Дополнительная реклама, ₽</span><input type="number" min="0" step=".01" data-global="ad" value="'+escape(state.ad??0)+'">'+
-          '<input type="range" data-global="ad" min="0" max="'+Math.max(1,Math.ceil((state.ad??0)*2),Math.ceil(p.serviceRevenue*.08))+'" step=".01" value="'+escape(state.ad??0)+'" aria-label="Дополнительная реклама — бегунок"></label>'+
+        slider('Дополнительная реклама, ₽','ad',state.ad??0,p.serviceRevenue*.04,100,{global:true})+
         '<details class="sa-note"><summary>Смены и дополнительные постоянные расходы</summary><div class="sa-filters">'+
           control('Смены менеджера','shifts',state.shifts??p.payroll.managerShifts)+
-          control('Доп. постоянные расходы, ₽','extra',state.extra??0,.01)+'</div></details>'+
+          slider('Доп. постоянные расходы, ₽','extra',state.extra??0,500,100,{global:true})+'</div></details>'+
         [...forms.entries()].map(([id,values])=>{
           const row=data.get(id);
           return '<fieldset class="sa-model-row" data-model-id="'+escape(id)+'"><legend>'+escape(row.name)+'</legend>'+
@@ -346,15 +354,15 @@
             ' · '+row.observed+' записей · '+cash(core.ratio(row.payout,row.observed))+' мастеру / запись · '+cash(row.materialsPerSale)+
             ' материалы / запись · '+number(row.duration)+' мин</div>'+
             '<div class="sa-base-line">Маржинальный доход '+cash(row.margin)+' · расчётная прибыль '+signed(row.profit)+' · '+signed(row.perSale)+' / процедура</div>'+
-            '<div class="sa-sliders">'+slider('Новая цена, ₽','price',values.price,row.check,.01)+
-              slider('Продажи за месяц','count',values.count,row.observed,1,50)+slider('Материалы / процедура, ₽','materials',values.materials,row.materialsPerSale,.01)+'</div>'+
+            '<div class="sa-sliders">'+slider('Новая цена, ₽','price',values.price,row.check,10)+
+              slider('Продажи за месяц','count',values.count,row.observed,1,{minimum:50})+slider('Материалы / процедура, ₽','materials',values.materials,row.materialsPerSale,10)+'</div>'+
             '<div class="sa-filters sa-pay-controls">'+
             field('Правило выплаты','<select name="payMode">'+
               [['observed','Средняя фактическая выплата'],['percent','Процент от цены'],['fixed','Фиксированная выплата'],['mixed','Фикс + процент']]
                 .map(([key,label])=>option(key,label,values.payMode)).join('')+'</select>')+
-            field('Длительность, мин','<input type="number" name="duration" min="1" step="1" value="'+escape(values.duration)+'">')+
-            '</div><div class="sa-sliders">'+slider('Процент мастера','rate',values.rate,0,.01,1,100)+
-            slider('Выплата мастеру, ₽','fixed',values.fixed,500,.01)+'</div><p class="sa-muted" data-pay-info></p>'+
+            '</div><div class="sa-sliders">'+slider('Процент мастера','rate',values.rate,0,1,{cap:100})+
+            slider('Выплата мастеру, ₽','fixed',values.fixed,500,10)+
+            slider('Длительность, мин','duration',values.duration,60,5,{inputMin:1,rangeMin:5})+'</div><p class="sa-muted" data-pay-info></p>'+
             '<div data-model-result></div>'+
             (forms.size>1?'<button class="sa-button sa-subtle" type="button" data-remove-scenario="'+escape(id)+'">Убрать из сценария</button>':'')+
             '</fieldset>';
@@ -752,7 +760,7 @@
           if(key==='rate'&&values.payMode==='observed')values.payMode='percent';
           if(key==='fixed'&&values.payMode==='observed')values.payMode='fixed';
           if(key==='payMode'&&values.payMode!==input.value){
-            if(input.value==='percent'&&core.num(values.rate)==null&&price>0)values.rate=core.money(values.fixed/price*100);
+            if(input.value==='percent'&&core.num(values.rate)==null&&price>0)values.rate=values.fixed/price*100;
             if(input.value==='mixed'&&values.payMode!=='mixed'){values.rate=0;}
           }
           if(key==='fixed'&&values.payMode==='percent'){
@@ -766,7 +774,7 @@
         }else return;
         const target=global?'[data-global="'+global+'"]':'[name="'+input.name+'"]';
         for(const other of group.querySelectorAll(target))if(other!==input&&!['fixed','rate'].includes(input.name)){
-          if(other.type==='range'&&Number(input.value)>Number(other.max))other.max=Math.ceil(Number(input.value)*1.2);
+          if(other.type==='range')expandRange(other,Number(input.value));
           other.value=input.value;
         }
         updateScenario();
