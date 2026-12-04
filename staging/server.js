@@ -4,10 +4,15 @@ const crypto = require('node:crypto');
 const { Pool } = require('pg');
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 4 });
-const legacy = fs.readFileSync('/app/legacy.html', 'utf8').replace(
-  '  <script>\n    // ─── Константы',
-  '  <script src="/sync-bootstrap.js"></script>\n  <script>\n    // ─── Константы'
+const bootstrapTag = '<script src="/sync-bootstrap.js"></script>';
+const legacySource = fs.readFileSync('/app/legacy.html', 'utf8');
+const legacy = legacySource.replace(
+  /([ \t]*)<script>\r?\n([ \t]*\/\/ ─── Константы)/,
+  (match, indent) => `${indent}${bootstrapTag}${match}`
 );
+if (!legacy.includes(bootstrapTag)) {
+  throw new Error('Staging UI bootstrap injection failed');
+}
 const ownerHash = process.env.OWNER_PASSWORD_HASH || '';
 const secret = process.env.SESSION_SECRET || '';
 if (!ownerHash || !secret) throw new Error('Required staging secrets are absent');
@@ -38,14 +43,94 @@ const send = (res, status, data, extra = {}) => { res.writeHead(status, { 'conte
 const audit = (actorName, action, version, payload) => pool.query('INSERT INTO calculator_audit(actor,action,document_version,payload_sha256) VALUES($1,$2,$3,$4)', [actorName, action, version, payload ? hash(JSON.stringify(payload)) : null]);
 async function current() { const q = await pool.query("SELECT version, storage FROM calculator_document WHERE document_id='current'"); return q.rowCount ? q.rows[0] : { version: 0, storage: {} }; }
 const syncJs = `(() => {
+  const APP_PREFIX = 'salon-budget-';
+  const POLL_MS = 3000;
   const fail = () => { location.replace('/'); };
-  const xhr = new XMLHttpRequest(); xhr.open('GET','/api/state',false); xhr.send();
+  let hydrating = false;
+  const appStorage = () => Object.fromEntries(Object.keys(localStorage)
+    .filter(key => key.startsWith(APP_PREFIX))
+    .map(key => [key, localStorage.getItem(key)]));
+  const replaceAppStorage = storage => {
+    hydrating = true;
+    try {
+      Object.keys(localStorage).filter(key => key.startsWith(APP_PREFIX)).forEach(key => localStorage.removeItem(key));
+      Object.entries(storage || {}).forEach(([key, value]) => localStorage.setItem(key, value));
+    } finally {
+      hydrating = false;
+    }
+  };
+  const xhr = new XMLHttpRequest(); xhr.open('GET', '/api/state', false); xhr.send();
   if (xhr.status !== 200) return fail();
-  const state = JSON.parse(xhr.responseText); const storage = state.storage || {};
-  Object.keys(localStorage).filter(k=>k.startsWith('salon-budget-')).forEach(k=>localStorage.removeItem(k));
-  Object.entries(storage).forEach(([k,v])=>localStorage.setItem(k,v));
-  let timer; const flush=()=>{ clearTimeout(timer); timer=setTimeout(()=>{ const s={}; Object.keys(localStorage).filter(k=>k.startsWith('salon-budget-')).forEach(k=>s[k]=localStorage.getItem(k)); fetch('/api/state',{method:'PUT',headers:{'content-type':'application/json','if-match':String(state.version)},body:JSON.stringify({storage:s})}).then(r=>{if(r.status===409) alert('Данные изменены на другом устройстве. Страница будет обновлена.'); if(r.status===409) location.reload();}).catch(()=>{}); },500); };
-  ['setItem','removeItem','clear'].forEach(name=>{ const original=localStorage[name].bind(localStorage); localStorage[name]=(...args)=>{ const out=original(...args); if(name!=='clear' ? String(args[0]).startsWith('salon-budget-') : true) flush(); return out; }; });
+  const initial = JSON.parse(xhr.responseText);
+  replaceAppStorage(initial.storage);
+
+  let version = Number(initial.version);
+  let pending = false;
+  let dirty = false;
+  let conflicted = false;
+  let generation = 0;
+  let timer;
+  const conflict = () => {
+    if (conflicted) return;
+    conflicted = true;
+    clearTimeout(timer);
+    alert('Данные изменены на другом устройстве. Локальные изменения не сохранены; обновите страницу для сверки.');
+  };
+  const queueFlush = () => {
+    if (conflicted) return;
+    clearTimeout(timer);
+    timer = setTimeout(flush, 500);
+  };
+  const flush = async () => {
+    if (pending || conflicted || !dirty) return;
+    const sentGeneration = generation;
+    pending = true;
+    try {
+      const response = await fetch('/api/state', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', 'if-match': String(version) },
+        body: JSON.stringify({ storage: appStorage() })
+      });
+      if (response.status === 409) return conflict();
+      if (!response.ok) throw new Error('state_write_failed');
+      const next = await response.json();
+      version = Number(next.version);
+      if (generation === sentGeneration) dirty = false;
+    } catch (_) {
+      // Keep local data dirty: a later remote poll must not overwrite an unsaved change.
+    } finally {
+      pending = false;
+      if (dirty && !conflicted) queueFlush();
+    }
+  };
+  const poll = async () => {
+    if (conflicted || pending) return;
+    try {
+      const response = await fetch('/api/state');
+      if (!response.ok) return;
+      const remote = await response.json();
+      if (Number(remote.version) <= version) return;
+      if (dirty) return conflict();
+      replaceAppStorage(remote.storage);
+      version = Number(remote.version);
+      location.reload();
+    } catch (_) {
+      // Read failures leave the local cache untouched.
+    }
+  };
+  ['setItem', 'removeItem', 'clear'].forEach(name => {
+    const original = localStorage[name].bind(localStorage);
+    localStorage[name] = (...args) => {
+      const out = original(...args);
+      if (!hydrating && (name === 'clear' || String(args[0]).startsWith(APP_PREFIX))) {
+        generation += 1;
+        dirty = true;
+        queueFlush();
+      }
+      return out;
+    };
+  });
+  setInterval(poll, POLL_MS);
 })();`;
 http.createServer(async (req, res) => {
   try {

@@ -5987,6 +5987,91 @@
       if (changed) savePayrollServiceEntries();
     }
 
+    function hasLinkedIncomeOperation(entry) {
+      return !!(entry.linkedIncomeOperationId
+        && operations.some(op => op.id === entry.linkedIncomeOperationId));
+    }
+
+    function createIncomeOperationFromPayrollEntry(entry) {
+      if (!(Number(entry.serviceRevenue) > 0)) return null;
+      return {
+        id: generateId(),
+        type: 'income',
+        date: entry.date,
+        category: 'Услуги',
+        amount: Number(entry.serviceRevenue),
+        source: 'payroll-csv',
+        payrollServiceEntryId: entry.id
+      };
+    }
+
+    /**
+     * Строки, импортированные до появления связанного дохода, можно безопасно
+     * подготовить к сверке. Операции без связи (включая введённые вручную)
+     * намеренно не сопоставляются по сумме или дате: это исключает скрытое
+     * поглощение отдельного дохода, такого как 2 000 ₽.
+     */
+    function buildPayrollRevenueReconciliation(monthKey) {
+      const entries = payrollServiceEntries.filter(entry =>
+        getMonthKey(entry.date) === monthKey
+        && Number(entry.serviceRevenue) > 0
+        && !hasLinkedIncomeOperation(entry)
+      );
+      const incomeOperations = entries
+        .map(createIncomeOperationFromPayrollEntry)
+        .filter(Boolean);
+      return {
+        entries,
+        incomeOperations,
+        revenue: incomeOperations.reduce((sum, op) => sum + op.amount, 0)
+      };
+    }
+
+    function applyPayrollRevenueReconciliation(monthKey) {
+      const reconciliation = buildPayrollRevenueReconciliation(monthKey);
+      if (!reconciliation.incomeOperations.length) return reconciliation;
+
+      const operationByEntryId = new Map(
+        reconciliation.incomeOperations.map(op => [op.payrollServiceEntryId, op])
+      );
+      reconciliation.entries.forEach(entry => {
+        entry.linkedIncomeOperationId = operationByEntryId.get(entry.id).id;
+      });
+      operations.push(...reconciliation.incomeOperations);
+      saveOperations();
+      savePayrollServiceEntries();
+      return reconciliation;
+    }
+
+    function removeGeneratedIncomeForPayrollEntries(entries) {
+      const entryIds = new Set(entries.map(entry => entry.id));
+      const linkedIds = new Set(entries.map(entry => entry.linkedIncomeOperationId).filter(Boolean));
+      const before = operations.length;
+      operations = operations.filter(op => !(
+        op.source === 'payroll-csv'
+        && linkedIds.has(op.id)
+        && entryIds.has(op.payrollServiceEntryId)
+      ));
+      if (operations.length !== before) saveOperations();
+    }
+
+    function syncGeneratedIncomeForPayrollEntry(entry) {
+      const op = operations.find(candidate => candidate.id === entry.linkedIncomeOperationId);
+      if (!op || op.source !== 'payroll-csv' || op.payrollServiceEntryId !== entry.id) {
+        detachProcedureFromLegacyIncome(entry);
+        return;
+      }
+      if (!(Number(entry.serviceRevenue) > 0)) {
+        operations = operations.filter(candidate => candidate.id !== op.id);
+        delete entry.linkedIncomeOperationId;
+        saveOperations();
+        return;
+      }
+      op.date = entry.date;
+      op.amount = Number(entry.serviceRevenue);
+      saveOperations();
+    }
+
     // ─── Импорт процедур из CSV ───────────────────────────────────
 
     const CSV_REQUIRED_HEADERS = ['date', 'procedure', 'master', 'service_revenue', 'master_payout'];
@@ -6329,7 +6414,7 @@
 
       let imported = 0;
       let irinaKReplacements = 0;
-      const firstDate = rows[0].data.date;
+      const importedIncomeOperations = [];
 
       rows.forEach(row => {
         if (row.data.wasLegacyIrinaK) irinaKReplacements += 1;
@@ -6341,21 +6426,30 @@
           serviceRevenue: row.data.serviceRevenue,
           masterPayout: row.data.masterPayout
         };
+        const incomeOperation = createIncomeOperationFromPayrollEntry(entry);
+        if (incomeOperation) {
+          entry.linkedIncomeOperationId = incomeOperation.id;
+          importedIncomeOperations.push(incomeOperation);
+        }
         payrollServiceEntries.push(entry);
         imported++;
       });
 
       savePayrollServiceEntries();
+      if (importedIncomeOperations.length) {
+        operations.push(...importedIncomeOperations);
+        saveOperations();
+      }
 
       clearCsvImport(false);
 
-      if (getMonthKey(firstDate) !== getSelectedMonth()) {
-        budgetMonthInput.value = getMonthKey(firstDate);
-      }
-
       setPayrollServiceListExpanded(true);
       renderAll();
+      const incomeTotal = importedIncomeOperations.reduce((sum, op) => sum + op.amount, 0);
       showToast('Импортировано процедур: ' + imported);
+      if (incomeTotal > 0) {
+        showToast('Добавлен доход «Услуги»: ' + formatMoney(incomeTotal));
+      }
       if (irinaKReplacements > 0) {
         showToast('Ирина К заменена на Ирина согласно справочнику сотрудников');
       }
@@ -7222,7 +7316,7 @@
           const idx = payrollServiceEntries.findIndex(x => x.id === editingServiceId);
           if (idx !== -1) {
             const entry = { ...payrollServiceEntries[idx], ...payload };
-            detachProcedureFromLegacyIncome(entry);
+            syncGeneratedIncomeForPayrollEntry(entry);
             payrollServiceEntries[idx] = entry;
           }
           cancelEditServiceForm();
@@ -7339,11 +7433,6 @@
       };
       operations.push(op);
       saveOperations();
-
-      // Автопереключение на месяц операции
-      const monthKey = getMonthKey(date);
-      budgetMonthInput.value = monthKey;
-
       renderAll();
       return op;
     }
@@ -7401,6 +7490,8 @@
     }
 
     function clearPayrollDataForMonth(monthKey, removePostedFotOp) {
+      const serviceEntriesForMonth = payrollServiceEntries.filter(e => getMonthKey(e.date) === monthKey);
+      removeGeneratedIncomeForPayrollEntries(serviceEntriesForMonth);
       payrollServiceEntries = payrollServiceEntries.filter(e => getMonthKey(e.date) !== monthKey);
       payrollCosmeticsEntries = payrollCosmeticsEntries.filter(e => getMonthKey(e.date) !== monthKey);
       delete payrollManager[monthKey];
@@ -7538,6 +7629,7 @@
       if (!entry) return;
       if (!confirm('Удалить эту процедуру?')) return;
       if (editingServiceId === id) cancelEditServiceForm();
+      removeGeneratedIncomeForPayrollEntries([entry]);
       payrollServiceEntries = payrollServiceEntries.filter(e => e.id !== id);
       savePayrollServiceEntries();
       renderPayroll();

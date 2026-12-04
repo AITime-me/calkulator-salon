@@ -37,6 +37,8 @@ let source = scripts.at(-1).replace(/\s*init\(\);\s*$/, '');
 source += `
   globalThis.__criticalFixes = {
     calculatePayroll,
+    buildPayrollRevenueReconciliation,
+    applyPayrollRevenueReconciliation,
     createBackupPayload,
     validateBackupPayload,
     restoreAppStorage,
@@ -144,6 +146,34 @@ assert.equal(payroll.managerShiftPay, 6000);
 assert.equal(payroll.managerPercentPay, 500, '31000 × 10% / 31 days × 5 shifts');
 assert.equal(payroll.managerTotal, 6500);
 
+api.setState({
+  operations: [
+    { id: 'separate-services-income', type: 'income', date: '2026-09-09', category: 'Услуги', amount: 2000 }
+  ],
+  payrollServiceEntries: [
+    { id: 'csv-1', date: '2026-09-10', procedure: 'Процедура 1', master: 'Мастер 1', serviceRevenue: 100000, masterPayout: 50000 },
+    { id: 'csv-2', date: '2026-09-11', procedure: 'Процедура 2', master: 'Мастер 2', serviceRevenue: 156400, masterPayout: 59260 }
+  ],
+  payrollCosmeticsEntries: [],
+  payrollManager: {
+    '2026-09': { name: 'Лариса', shifts: 17, shiftRate: 1200, revenuePercent: 10 }
+  },
+  payrollFixed: {},
+  payrollSettings: { cosmeticsPercent: 10, managerShiftRateDefault: 1200, managerPercentDefault: 10 },
+  payrollPosted: {},
+  employees: [], procedures: [], promoProcedureEconomics: [], collapsedBlocks: {}, activeTab: 'salaries'
+});
+
+const reconciliationPreview = api.buildPayrollRevenueReconciliation('2026-09');
+assert.equal(reconciliationPreview.entries.length, 2, 'both historical CSV rows need a linked income');
+assert.equal(reconciliationPreview.revenue, 256400, 'only CSV revenue is prepared for backfill');
+const reconciliation = api.applyPayrollRevenueReconciliation('2026-09');
+assert.equal(reconciliation.incomeOperations.length, 2);
+const reconciledPayroll = api.calculatePayroll('2026-09');
+assert.equal(reconciledPayroll.cashServiceRevenue, 258400, 'separate 2,000 ₽ operation remains in manager base');
+assert.ok(Math.abs(reconciledPayroll.managerPercentPay - 14642.666666666666) < 0.001);
+assert.equal(api.buildPayrollRevenueReconciliation('2026-09').incomeOperations.length, 0, 'second reconciliation is idempotent');
+
 const legacyEntry = { ...serviceRows[0], linkedIncomeOperationId: 'cash-services' };
 api.detachProcedureFromLegacyIncome(legacyEntry);
 assert.equal(legacyEntry.linkedIncomeOperationId, undefined);
@@ -187,6 +217,20 @@ api.restoreAppStorage(payload.storage);
 assert.equal(localStorage.getItem('salon-budget-stale-setting'), null);
 assert.equal(localStorage.getItem('salon-budget-future-setting'), 'future-value');
 assert.equal(localStorage.getItem('unrelated-key'), 'must-stay');
+
+api.setState({
+  operations,
+  payrollServiceEntries: serviceRows,
+  payrollCosmeticsEntries: [],
+  payrollManager: { '2026-07': { name: 'Лариса', shifts: 5, shiftRate: 1200, revenuePercent: 10 } },
+  payrollFixed: {},
+  payrollSettings: { cosmeticsPercent: 10, managerShiftRateDefault: 1200, managerPercentDefault: 10 },
+  payrollPosted: {},
+  employees: [{ id: 'employee-1', name: 'Лариса', role: 'manager', isActive: true }],
+  procedures: [{ id: 'directory-procedure', name: 'Процедура', group: 'Группа', isActive: true }],
+  promoProcedureEconomics: [{ id: 'promo-1', procedureName: 'Процедура' }],
+  collapsedBlocks: { payrollManager: false }, activeTab: 'salaries'
+});
 
 const stashedManagerInputs = {
   '#pm-name': { value: '' },
