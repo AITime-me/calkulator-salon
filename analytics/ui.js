@@ -113,7 +113,7 @@
             ['Смены менеджера · текущий пересчёт',p.payroll.managerShiftPay],['Процент менеджера · текущий пересчёт',p.payroll.managerPercentPay],
             ['Уборка · текущий пересчёт',p.payroll.cleaningTotal],['Разница пересчёта с учтённым',p.postedDifference]],
           materials:()=>p.supplies.pools.map(row=>[row.label+(row.count?' · '+row.count+' записей':''),row.amount]),
-          other:()=>Object.entries(p.rows.filter(o=>o.type==='expense'&&!['фонд оплаты труда','материалы'].includes(core.normalize(o.category)))
+          other:()=>Object.entries(p.rows.filter(o=>o.type==='expense'&&!D.isMaterials(o.category)&&core.normalize(o.category)!=='фонд оплаты труда')
             .reduce((acc,row)=>({...acc,[row.category]:(acc[row.category]??0)+(core.num(row.amount)??0)}),{})),
           result:()=>[['Поступления',s.totalIncome],['Учтённые расходы',s.totalWithRent],['Управленческая прибыль',s.netProfit]],
         }[focus[0]]();
@@ -214,6 +214,8 @@
       const previous=D.actualPeriod(adapter,core.shiftMonth(state.month,-1));
       const masters=[...new Map(p.entries.map(e=>[masterKey(e.master),e.master])).entries()].filter(([k])=>k).sort((a,b)=>a[1].localeCompare(b[1],'ru'));
       const categories=[...new Set(all.map(row=>row.category))].sort();
+      const materialHistory=months.filter(month=>month>=core.shiftMonth(state.month,-4)&&month<=state.month)
+        .map(month=>month===state.month?p:D.actualPeriod(adapter,month));
       const table=sortRows(rows,'unit');
       unit.innerHTML='<section class="card sa-panel"><div class="sa-head"><div><h2>Экономика услуг</h2></div>'+
         '<div class="sa-filters">'+field('Месяц','<select data-field="month">'+monthOptions(months,state.month)+'</select>')+
@@ -234,7 +236,11 @@
           [number(row.observed||null),number(row.count),cash(row.check),cash(row.revenue),cash(row.payout),cash(row.materials),cash(row.variable),
             cash(row.margin),cash(row.overhead),signed(row.profit),signed(row.perSale),signed(row.perHour),signed(row.limit)]
             .map(value=>'<td>'+value+'</td>').join('')+'</tr>').join('')+'</tbody></table></div></details>'+
-        reconciliation(p)+(source.status==='UNAVAILABLE'?'<p class="sa-muted">Снимок онлайн-записи недоступен; данные журнала сохранены.</p>':
+        reconciliation(p)+'<details class="sa-note"><summary>История закупок материалов</summary><dl class="sa-bridge">'+
+        materialHistory.map(({month,supplies,entries})=>'<div><dt>'+escape(adapter.monthLabel(month))+'</dt><dd>'+
+          cash(supplies.paid)+' · '+entries.length+' записей · '+cash(core.ratio(supplies.paid,entries.length))+' / запись</dd></div>').join('')+
+        '</dl><p class="sa-muted">По категории «Материалы», без «Косметики». Закупка не равна потреблению.</p></details>'+
+        (source.status==='UNAVAILABLE'?'<p class="sa-muted">Снимок онлайн-записи недоступен; данные журнала сохранены.</p>':
           '<p class="sa-muted">Онлайн-запись обновлена: '+escape(source.fetchedAt?new Date(source.fetchedAt).toLocaleDateString('ru-RU'):'дата не указана')+'.</p>')+
         '<details class="sa-note" id="sa-import"'+(importRows?' open':'')+'><summary>Уточнить затраты · ввод и импорт</summary>'+
         '<p>Импорт сохраняет карточки затрат и исторические записи. Чтобы применить норму к расчёту, подтвердите её в услуге для выбранного месяца.</p>'+
@@ -289,9 +295,13 @@
         forms.set(first.id,initial(first));
       }
       const control=(label,key,value,step=1)=>field(label,'<input type="number" data-global="'+key+'" min="0" step="'+step+'" value="'+escape(value)+'">');
-      const slider=(label,key,value,baseline,step)=>'<label class="sa-slider"><span>'+label+'</span><input type="number" min="0" step="'+step+
-        '" name="'+key+'" value="'+escape(value)+'"><input type="range" name="'+key+'" min="0" max="'+
-        Math.max(1,Math.ceil(Math.max(value,baseline)*2))+'" step="'+(step===1?1:.01)+'" value="'+escape(value)+'" aria-label="'+label+' — бегунок"></label>';
+      const slider=(label,key,value,baseline,step)=>{
+        const displayed=core.money(value);
+        return '<label class="sa-slider"><span>'+label+'</span><input type="number" min="0" step="'+step+
+          '" name="'+key+'" value="'+escape(displayed)+'"><input type="range" name="'+key+'" min="0" max="'+
+          Math.max(1,Math.ceil(Math.max(displayed,baseline)*2))+'" step="'+step+'" value="'+escape(displayed)+
+          '" aria-label="'+label+' — бегунок"></label>';
+      };
       modelPanel.innerHTML='<section class="card sa-panel"><div class="sa-head"><h2>Моделирование цены и продаж</h2>'+
         field('Месяц','<select data-field="month">'+monthOptions(months,state.month)+'</select>')+'</div>'+
         (state.master||state.category?'<p class="sa-muted">Срез из «Экономики услуг»: '+escape(state.master||'все мастера')+' · '+escape(state.category||'все категории')+'.</p>':'')+
@@ -316,8 +326,8 @@
             field('Правило выплаты','<select name="payMode">'+
               [['observed','Средняя фактическая выплата'],['percent','Процент от цены'],['fixed','Фиксированная выплата'],['mixed','Фикс + процент']]
                 .map(([key,label])=>option(key,label,values.payMode)).join('')+'</select>')+
-            field('Процент мастера','<input type="number" name="rate" min="0" max="100" step=".01" value="'+escape(values.rate)+'">')+
-            field('Сумма мастеру, ₽','<input type="number" name="fixed" min="0" step=".01" value="'+escape(values.fixed)+'">')+
+            field('Процент мастера','<input type="number" name="rate" min="0" max="100" step=".01" value="'+escape(core.money(values.rate))+'">')+
+            field('Сумма мастеру, ₽','<input type="number" name="fixed" min="0" step=".01" value="'+escape(core.money(values.fixed))+'">')+
             field('Минуты','<input type="number" name="duration" min="1" step="1" value="'+escape(values.duration)+'">')+
             '</div><p class="sa-muted">Средняя выплата используется как фиксированное допущение, а не как установленная ставка.</p></details>'+
             (forms.size>1?'<button class="sa-button sa-subtle" type="button" data-remove-scenario="'+escape(id)+'">Убрать из сценария</button>':'')+

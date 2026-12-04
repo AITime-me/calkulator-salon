@@ -51,12 +51,16 @@
       unlinkedCash:sum(cash.filter(row=>!used.has(row.id)).map(row=>num(row.amount)??0))};
   }
 
+  function isMaterials(category) {
+    return /^(?:материалы|материал�+)$/u.test(normalize(category));
+  }
+
   function materialsByEntry(entries,operations) {
     const masters=[...new Set(entries.map(r=>normalize(r.master)).filter(Boolean))];
     const costs=new Map(entries.map(row=>[row,0]));
     const pools=[];
     let unallocated=0;
-    for(const op of operations.filter(o=>o.type==='expense'&&normalize(o.category)==='материалы')) {
+    for(const op of operations.filter(o=>o.type==='expense'&&isMaterials(o.category))) {
       const detail=normalize(op.description??op.comment??op.note);
       const amount=num(op.amount)??0;
       const matches=masters.filter(name=>{
@@ -120,7 +124,7 @@
     const overhead=generalMixed*studioWeight;
     const goodsExpense=goodsCosts+payroll.cosmeticsTotal+(1-studioWeight)*(variableMixed+generalMixed);
     const fullModelProfit=revenue+productRevenue-modelExpenses;
-    return {input,rows,entries,summary,payroll,serviceRevenue,productRevenue,goodsExpense,
+    return {month,input,rows,entries,summary,payroll,serviceRevenue,productRevenue,goodsExpense,
       supplies,acquiring,taxes,variable,overhead,revenue,postedDifference,modelExpenses,fullModelProfit,
       revenueDifference:serviceRevenue-revenue,links:paymentLinks(entries,rows),known:rows.length>0||entries.length>0};
   }
@@ -241,7 +245,7 @@
       variableDelta:sum(details.map(r=>r.variableCost-(r.base.revenue-r.baselineMargin)))+extraManager};
   }
 
-  const api={journalName,indexFor,paymentLinks,materialsByEntry,actualPeriod,analyze,scenario};
+  const api={journalName,indexFor,paymentLinks,isMaterials,materialsByEntry,actualPeriod,analyze,scenario};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
   else root.StudioDecomposition=api;
 })(globalThis);
