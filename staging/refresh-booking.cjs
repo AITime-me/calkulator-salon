@@ -22,7 +22,7 @@ if (fs.existsSync(target)) {
   snapshot.schema.masterAliases = ['calculationName', 'bookingName'];
 }
 const temporary = path.join(folder, 'booking.' + process.pid + '.tmp');
-fs.writeFileSync(temporary, JSON.stringify(snapshot), { mode: 0o600, flag: 'wx' });
+fs.writeFileSync(temporary, JSON.stringify(snapshot), { mode: 0o640, flag: 'wx' });
 fs.renameSync(temporary, target);
 console.log(JSON.stringify({
   sourceId: snapshot.sourceId, fetchedAt: snapshot.fetchedAt, status: snapshot.status,
