@@ -43,3 +43,17 @@ test('coverage starts after payment and accounts for project share once to the c
  assert.equal(run('2026-10').attributable,0);
  assert.deepEqual(['2026-11','2026-12','2027-01'].map(m=>run(m).attributable),[16.67,16.67,16.66]);
 });
+test('the price agreement, not the future visit date, sets the rule',()=>{
+ const {termsFor}=require('../analytics/economics-v2');
+ const v=[{id:'old',serviceId:'x',fixed:15,from:'2020-01-01T00:00:00Z',until:'2026-12-09T09:00:00Z',status:'confirmed'},
+ {id:'new',serviceId:'x',fixed:20,from:'2026-12-09T09:00:00Z',status:'confirmed'}];
+ assert.equal(termsFor(v,{serviceId:'x',agreedAt:'2026-12-09T08:59:59Z'}).terms.fixed,15);
+ assert.equal(termsFor(v,{serviceId:'x',agreedAt:'2026-12-09T09:00:00Z'}).terms.fixed,20);
+ assert.equal(termsFor(v,{serviceId:'x'}).status,'unknown');
+});
+test('uncovered group remains residual, not assigned to filtered services',()=>{
+ const {allocationByGroup}=require('../analytics/economics-v2');
+ const result=allocationByGroup(100,[{id:'a',revenue:50,complete:true,mode:'visits',visitWeights:[{id:'bundle',weight:1}]},
+ {id:'b',revenue:50,complete:false}]);
+ assert.equal(result.residual,50);assert.equal(result.allocations[0].amount,50);
+});

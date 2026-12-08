@@ -86,6 +86,33 @@ const StudioEconomicsV2 = (() => {
       overhead:overheadPerUnit*units+overheadPerVisit*visits});
   }
 
-  return {unit,target,business,materialEstimate,distribute,recognizeCourse,offer};
+  function termsFor(versions,{serviceId,masterId,agreedAt,versionId}) {
+    if (!versionId && !agreedAt) return {status:'unknown'};
+    const matches=versions.filter(v=>v.serviceId===serviceId && (!v.masterId||v.masterId===masterId) &&
+      (versionId?v.id===versionId:
+        Date.parse(v.from)<=Date.parse(agreedAt) && (!v.until || Date.parse(agreedAt)<Date.parse(v.until))));
+    const individual=matches.filter(v=>v.masterId===masterId && v.masterId);
+    const selected=individual.length?individual:matches;
+    return selected.length===1?{status:selected[0].status,terms:{...selected[0]}}:
+      {status:selected.length?'conflict':'unknown'};
+  }
+
+  function allocationByGroup(amount,groups) {
+    if(groups.some(g=>!known(g.revenue)))return {status:'partial',residual:amount,allocations:[]};
+    const groupSplit=distribute(amount,groups.map(g=>({id:g.id,weight:g.revenue})));
+    let residual=groupSplit.residual;
+    const allocations=[];
+    for(const part of groupSplit.allocations) {
+      const group=groups.find(g=>g.id===part.id);
+      const weights=group.mode==='visits'?group.visitWeights:group.revenueWeights;
+      if(!Array.isArray(weights)||group.complete!==true){residual+=part.amount;continue;}
+      const split=distribute(part.amount,weights);
+      residual+=split.residual;
+      for(const line of split.allocations)allocations.push({...line,groupId:group.id});
+    }
+    return {status:residual?'partial':'calculated',allocations,residual};
+  }
+
+  return {unit,target,business,materialEstimate,distribute,recognizeCourse,offer,termsFor,allocationByGroup};
 })();
 if (typeof module !== 'undefined') module.exports = StudioEconomicsV2;
