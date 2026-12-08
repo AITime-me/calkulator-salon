@@ -208,6 +208,20 @@
         (p.supplies.unallocated?'<p>Не распределено материалов: '+cash(p.supplies.unallocated)+'.</p>':'')+'</details>';
     }
 
+    function loadCard(p) {
+      const commonMaterials=p.supplies.pools.filter(x=>x.label==='Общие расходники').reduce((n,x)=>n+x.amount,0);
+      const serviceShare=p.productRevenue>0?core.ratio(p.serviceRevenue,p.summary.totalIncome):1;
+      const common=p.overhead+commonMaterials*(serviceShare??0);
+      const periods=model.periodicExpenses(p.input.operations,p.month,stored().terms||{},stored().coverage||{});
+      const plan=common+(periods.attributable-periods.paid)*(serviceShare??0);
+      return '<details class="sa-note"><summary>Общая расходная нагрузка · '+percent(core.ratio(common,p.revenue))+'</summary>'+
+        metrics([['Общий пул услуг',cash(common)],['Выручка ведомости',cash(p.revenue)],
+          ['После распределения известных периодических оплат',cash(plan)],['Коэффициент после распределения',percent(core.ratio(plan,p.revenue))]])+
+        '<p>Реконструкция, не кассовый итог. Общие расходники выделены из закупок: '+cash(commonMaterials)+
+        '. Разница начисленного и проведённого ФОТ: '+signed(p.postedDifference)+
+        '. Касса услуг минус ведомость: '+signed(p.revenueDifference)+'.</p></details>';
+    }
+
     function renderUnit(months) {
       if(!months.length){unit.innerHTML='<p>Нет данных.</p>';return;}
       const p=monthData(), rows=p.view(state.master,state.category), all=p.view();
@@ -222,7 +236,7 @@
         field('Мастер','<select data-field="master">'+option('','Все мастера',state.master)+masters.map(([id,name])=>option(id,name,state.master)).join('')+'</select>')+
         field('Категория','<select data-field="category">'+option('','Все категории',state.category)+categories.map(x=>option(x,x,state.category)).join('')+'</select></div></div>')+
         summaryCards(p,previous)+(state.master||state.category?'<p class="sa-muted">Сводка относится ко всей студии. Фильтр применён к услугам ниже.</p>':'')+
-        moneyMap(p)+bars('Расчётная прибыль после распределения всех затрат',rows,state.rank,signed,'profit')+
+        loadCard(p)+moneyMap(p)+bars('Расчётная прибыль после распределения всех затрат',rows,state.rank,signed,'profit')+
         bars('Предельная стоимость материалов на процедуру',rows,'limit',signed,'materials')+
         '<div class="sa-charts">'+bars('Завершённые визиты',rows,'count',number)+bars('Занятое время, часов',rows,'hours',number)+
         bars('Расчётная прибыль на час',rows,'perHour',signed)+'</div>'+growth(rows,p)+
@@ -367,10 +381,12 @@
             (forms.size>1?'<button class="sa-button sa-subtle" type="button" data-remove-scenario="'+escape(id)+'">Убрать из сценария</button>':'')+
             '</fieldset>';
         }).join('')+
-        '<div id="sa-scenario-total" aria-live="polite"></div></section>';
+        '<div id="sa-scenario-total" aria-live="polite"></div><details class="sa-note"><summary>Новый прайс · услуга, курс или комплекс</summary><div data-price-planner></div></details></section>';
       for(const group of modelPanel.querySelectorAll('[data-model-id]')) {
         payControls(group,forms.get(group.dataset.modelId));
       }
+      mountPricePlanner(modelPanel.querySelector('[data-price-planner]'),{catalog:[...p.index.ids.values()],
+        month:state.month,read:stored,save:store,referenceLoad:core.ratio(p.overhead,p.revenue)});
       updateScenario(p,data);
     }
 
@@ -391,7 +407,9 @@
         const slot=groups[index].querySelector('[data-model-result]');
         const target=slot.querySelector('[name="target"]');
         const active=target===document.activeElement;
+        const targetsOpen=!!slot.querySelector("[data-price-targets][open]");
         slot.innerHTML=modelEconomics(row,result)+volumeChart(row)+modelBounds(row);
+        if(targetsOpen)slot.querySelector("[data-price-targets]").open=true;
         if(active)slot.querySelector('[name="target"]').replaceWith(target);
         if(active)target.focus({preventScroll:true});
       }
@@ -421,7 +439,7 @@
           ['Материалы',cash(row.materials)],['Переменная оплата менеджера',cash(row.managerPerSale)],
           ['Налоги · историческая доля',cash(row.taxPerSale)],['Эквайринг · историческая доля',cash(row.acquiringPerSale)],
           ['Общие расходы на процедуру · база выбранного месяца',cash(common)]])+
-        '<details class="sa-note"><summary>Минимальный чек для заданной рентабельности</summary>'+lines(targetPrices)+'</details>'+
+        '<details data-price-targets class="sa-note"><summary>Минимальный чек для заданной рентабельности</summary>'+lines(targetPrices)+'</details>'+
         '</section><section class="sa-block"><h3>Экономика за месяц</h3>'+
         metrics([['Расчётная прибыль услуги',classValue(row.profit)],['Изменение относительно факта',classValue(row.profit-row.base.profit)],
           ['Прогноз прибыли всей студии',cash(result.profit)]])+
@@ -538,19 +556,21 @@
 
     function renderPeriodic(operations,month,main) {
       const terms=stored().terms||{};
-      const periodic=model.periodicExpenses(operations,month,terms);
+      const periodic=model.periodicExpenses(operations,month,terms,stored().coverage||{});
       const candidate=periodic.termCandidates;
       return '<details class="sa-note" id="sa-periodic"'+(state.periodicOpen?' open':'')+'><summary>Лицензии и периодические платежи</summary>'+
-        '<p>Отдельный аналитический вид: делим подтверждённую оплату на месяцы использования, начиная с месяца платежа. Кассовые операции и сводка остаются прежними. Неизвестный срок не подставляем.</p>'+
+        '<p>Отдельный аналитический вид: делим подтверждённую оплату на месяцы использования, с указанного месяца покрытия (по умолчанию — месяц платежа). Кассовые операции и сводка остаются прежними. Неизвестный срок не подставляем.</p>'+
         metrics([['Расходы по сводке',main.known?cash(main.amount):'—'],['Периодические оплаты в месяце',cash(periodic.paid)],
           ['Доля платежей за этот месяц',cash(periodic.attributable)],['Расходы с распределением',main.known?cash(main.amount-periodic.paid+periodic.attributable):'—']])+
         (periodic.spread.length?'<ul>'+periodic.spread.map(({row,months,amount})=>'<li>'+escape(row.description??row.category)+
           ' · '+escape(row.date)+' · '+cash(amount)+' из '+cash(core.num(row.amount))+' · '+months+' мес.</li>').join('')+'</ul>':'')+
-        (candidate.length?'<form id="sa-terms"><div class="sa-table-wrap"><table><thead><tr><th>Оплата</th><th>Сумма</th><th>Срок, месяцев</th></tr></thead><tbody>'+
+        (candidate.length?'<form id="sa-terms"><div class="sa-table-wrap"><table><thead><tr><th>Оплата</th><th>Сумма</th><th>Срок, месяцев</th><th>Начало покрытия</th><th>Доля студии, %</th></tr></thead><tbody>'+
           candidate.map(row=>{
             const defaultTerm=/mao\s*bot|мао\s*бот/u.test(core.normalize(row.description))?3:'';
             return '<tr><th scope="row">'+escape(row.description??row.category)+' · '+escape(row.date)+'</th><td>'+cash(core.num(row.amount))+
-              '</td><td><input aria-label="Срок '+escape(row.description??row.category)+'" name="'+escape(row.id)+'" type="number" min="0" max="36" step="1" placeholder="Не подтверждён" value="'+escape(terms[row.id]??defaultTerm)+'"></td></tr>';
+              '</td><td><input aria-label="Срок '+escape(row.description??row.category)+'" name="'+escape(row.id)+'" type="number" min="0" max="36" step="1" placeholder="Не подтверждён" value="'+escape(terms[row.id]??defaultTerm)+'"></td>'+
+                '<td><input type="month" name="start:'+escape(row.id)+'" value="'+escape(stored().coverage?.[row.id]?.start??row.date.slice(0,7))+'"></td>'+
+                '<td><input type="number" min="0" max="100" step="any" name="share:'+escape(row.id)+'" value="'+escape(100*(stored().coverage?.[row.id]?.share??1))+'"></td></tr>';
           }).join('')+'</tbody></table></div><button class="sa-button">Сохранить только аналитические сроки</button></form>':'')+
         '<p class="sa-muted">amoCRM — лицензия студии; срок конкретной оплаты уточняется по счёту. Timeweb: хозяйственный сдвиг автоплатежа не считаем дублем и не переносим исторические расходы между проектами автоматически.</p></details>';
     }
@@ -737,11 +757,17 @@
         } else if (form.id==='sa-terms') {
           const current=stored();
           const terms={...current.terms};
+          const coverage={...current.coverage};
           for(const [id,value] of data.entries()) {
+            if(id.startsWith('start:')||id.startsWith('share:')){
+              const rowId=id.slice(6);
+              if(value!=='')coverage[rowId]={...coverage[rowId],...(id.startsWith('start:')?{start:value}:{share:Number(value)/100})};
+              continue;
+            }
             if(value==='') delete terms[id];
             else terms[id]=Number(value);
           }
-          localStorage.setItem(serviceKey,JSON.stringify({...current,terms}));
+          localStorage.setItem(serviceKey,JSON.stringify({...current,terms,coverage}));
           state.periodicOpen=true;
         } else {
           const value=core.num(data.get('value'));

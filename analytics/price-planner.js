@@ -1,0 +1,70 @@
+// An analytical overlay. No changes to cash operations, online prices or payroll.
+function mountPricePlanner(host,{catalog,month,read,save,referenceLoad}) {
+  const E=StudioEconomicsV2;
+  const settings=read().pricePlans?.[month]??{};
+  const form=document.createElement('form');
+  form.className='sa-filters';
+  const selector=document.createElement('select');
+  const active=catalog.filter(row=>row.active!==false);
+  for(const service of active) selector.add(new Option(service.name,service.id));
+  if (!active.length) {host.textContent='Нет доступного справочника.'; return;}
+  const label=(title,input)=>{
+    const l=document.createElement('label'); l.append(title,input);form.append(l);return input;
+  };
+  label('Услуга',selector);
+  const input=(title,value='')=>{
+    const n=document.createElement('input');n.type='number';n.min='0';n.step='any';n.value=value;
+    return label(title,n);
+  };
+  const master=label('Исполнитель',document.createElement('input'));
+  const fields={
+    reference:input('Референсный чек, ₽'),price:input('Цена предложения, ₽ за единицу'),
+    fixed:input('Фикс мастера за единицу, ₽'),rate:input('Процент мастера'),
+    material:input('Материалы за единицу, ₽'),other:input('Менеджер, налоги и комиссии, %'),
+    overhead:input('Общие расходы, ₽ за визит'),units:input('Единиц в предложении'),
+    visits:input('Визитов'),goal:input('Целевая рентабельность, %'),step:input('Шаг цены, ₽')
+  };
+  const button=document.createElement('button');button.className='sa-button';
+  button.textContent='Сохранить вариант в сценарии';form.append(button);
+  const output=document.createElement('p');host.replaceChildren(form,output);
+  const num=x=>x.value===''?null:x.valueAsNumber;
+  const key=()=>JSON.stringify([selector.value,master.value.trim()]);
+  const money=x=>x==null?'—':x.toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽';
+  function calculate(){
+    const d=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,num(v)]));
+    const result=E.offer({price:d.price==null||d.units==null?null:d.price*d.units,
+      units:d.units,visits:d.visits,fixedPerUnit:d.fixed,rate:d.rate==null?null:d.rate/100,
+      otherRate:d.other==null?null:d.other/100,materialPerUnit:d.material,
+      fixedPerVisit:0,materialPerVisit:0,overheadPerUnit:0,overheadPerVisit:d.overhead});
+    if(result.status!=='calculated'){output.textContent='Расчёт неполный. Если статья точно отсутствует, укажите 0.';return;}
+    const target=d.goal==null?null:E.target(result,d.goal/100,d.step);
+    output.textContent='Цена предложения: '+money(result.price)+' · Себестоимость: '+money(result.fullCost)+
+      ' · Прибыль: '+money(result.profit)+' · Рентабельность: '+
+      (result.margin==null?'—':(100*result.margin).toFixed(2)+'%')+
+      ' · Чек для цели: '+(target?.status==='unreachable'?'недостижим':money(target?.price));
+  }
+  function load(){
+    const row=active.find(r=>r.id===selector.value);
+    const saved=read().pricePlans?.[month]?.variants?.[key()];
+    const ref=row.price??null;
+    const values=saved??{price:ref,reference:ref,units:1,visits:1,goal:5,step:1,
+      overhead:ref!=null&&referenceLoad!=null?ref*referenceLoad:null};
+    for(const [k,n] of Object.entries(fields))n.value=values[k]??'';
+    calculate();
+  }
+  selector.onchange=load;master.onchange=load;
+  fields.reference.onchange=()=>{
+    const price=num(fields.reference);
+    fields.overhead.value=referenceLoad!=null&&price!=null?referenceLoad*price:'';
+    calculate();
+  };
+  form.addEventListener('input',calculate);
+  form.onsubmit=event=>{
+    event.preventDefault();
+    const latest=read().pricePlans?.[month]??settings;
+    const values=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,num(v)]));
+    save('pricePlans',{[month]:{...latest,version:1,variants:{...latest.variants,[key()]:values}}});
+    calculate();output.append(' · Вариант сохранён.');
+  };
+  load();
+}

@@ -46,6 +46,46 @@ const StudioEconomicsV2 = (() => {
     const units=periods.reduce((n,p)=>n+p.units,0);
     return units ? periods.reduce((n,p)=>n+p.purchases,0)/units : null;
   }
-  return {unit,target,business,materialEstimate};
+  // Allocate integer cents; stable ID breaks ties independently of display order.
+  function distribute(amount, participants) {
+    if (!known(amount) || participants.some(row=>!known(row.weight)) ||
+        new Set(participants.map(row=>row.id)).size !== participants.length)
+      return {status:'unknown', allocations:[], residual:amount};
+    const total=participants.reduce((n,row)=>n+row.weight,0);
+    if (!total) return {status:'unallocated', allocations:[], residual:amount};
+    const cents=Math.round(amount*100);
+    const rows=participants.map(({id,weight})=>{
+      const exact=cents*(weight/total);
+      return {id,cents:Math.floor(exact),remainder:exact-Math.floor(exact)};
+    }).sort((a,b)=>b.remainder-a.remainder || String(a.id).localeCompare(String(b.id)));
+    const remaining=cents-rows.reduce((n,row)=>n+row.cents,0);
+    return {status:'calculated',residual:0,allocations:rows.map((row,i)=>({
+      id:row.id,amount:(row.cents+(i<remaining?1:0))/100
+    }))};
+  }
+
+  function recognizeCourse({price,weights,completed,refund=0}) {
+    if (!known(price)||!known(refund)||refund>price||!Array.isArray(weights)||
+        !weights.length||weights.some(w=>!known(w)||!w)||!Array.isArray(completed)||
+        new Set(completed).size!==completed.length||
+        completed.some(i=>!Number.isInteger(i)||i<0||i>=weights.length)) return {status:'unknown'};
+    const parts=distribute(price,weights.map((weight,id)=>({id,weight})));
+    const done=new Set(completed);
+    const recognized=parts.allocations.reduce((n,line)=>done.has(line.id)?n+Math.round(line.amount*100):n,0)/100;
+    const remaining=Math.round((price-refund-recognized)*100)/100;
+    return {status:remaining<0?'requires_review':'calculated',recognized,remaining,refund};
+  }
+
+  function offer({price,units,visits,fixedPerUnit,rate,otherRate,materialPerUnit,
+      fixedPerVisit,materialPerVisit,overheadPerUnit,overheadPerVisit}) {
+    if (![units,visits].every(n=>Number.isInteger(n)&&n>0) ||
+        ![price,fixedPerUnit,materialPerUnit,fixedPerVisit,materialPerVisit,overheadPerUnit,overheadPerVisit].every(known) ||
+        (overheadPerUnit>0 && overheadPerVisit>0)) return {status:'unknown'};
+    return unit({price, rate,otherRate,fixed:fixedPerUnit*units+fixedPerVisit*visits,
+      material:materialPerUnit*units+materialPerVisit*visits,
+      overhead:overheadPerUnit*units+overheadPerVisit*visits});
+  }
+
+  return {unit,target,business,materialEstimate,distribute,recognizeCourse,offer};
 })();
 if (typeof module !== 'undefined') module.exports = StudioEconomicsV2;

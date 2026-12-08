@@ -16,3 +16,30 @@ test('pooled materials are ratio of sums, not mean monthly prices',()=>{
  assert.equal(materialEstimate([{purchases:300,units:2},{purchases:0,units:4}]),50);
  assert.equal(materialEstimate([{purchases:300,units:0}]),null);
 });
+const {distribute,recognizeCourse,offer}=require('../analytics/economics-v2');
+test('one cent stays assigned to stable ID; zero revenue leaves common costs uncovered',()=>{
+ const rows=[{id:'z',weight:1},{id:'a',weight:1}];
+ assert.deepEqual(distribute(.01,rows),distribute(.01,rows.reverse()));
+ assert.equal(distribute(.01,rows).allocations[0].id,'a');
+ assert.equal(distribute(50,[]).residual,50);
+});
+test('cash is not recognized twice when a course crosses a month boundary',()=>{
+ const course={price:220,weights:Array(10).fill(1),completed:[0,1,2,3]};
+ assert.equal(recognizeCourse(course).recognized,88);
+ assert.equal(recognizeCourse(course).remaining,132);
+ assert.equal(recognizeCourse({...course,completed:[1,1]}).status,'unknown');
+});
+test('bundle has two units but one visit; no double overhead',()=>{
+ const params={price:250,units:2,visits:1,fixedPerUnit:5,rate:.2,otherRate:0,
+ materialPerUnit:10,fixedPerVisit:10,materialPerVisit:0,overheadPerUnit:0,overheadPerVisit:50};
+ assert.equal(offer(params).profit,110);
+ assert.equal(offer({...params,overheadPerUnit:2}).status,'unknown');
+});
+test('coverage starts after payment and accounts for project share once to the cent',()=>{
+ const {periodicExpenses}=require('../analytics/profit');
+ const op={type:'expense',id:'p',date:'2026-10-21',amount:100};
+ const run=m=>periodicExpenses([op],m,{p:3},{p:{start:'2026-11',share:.5}});
+ assert.equal(run('2026-10').paid,100);
+ assert.equal(run('2026-10').attributable,0);
+ assert.deepEqual(['2026-11','2026-12','2027-01'].map(m=>run(m).attributable),[16.67,16.67,16.66]);
+});

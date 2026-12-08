@@ -136,7 +136,7 @@
       journalDifference:period.known?money(period.revenue-totalRevenue):null};
   }
 
-  function periodicExpenses(operations, month, terms = {}) {
+  function periodicExpenses(operations, month, terms = {}, coverage = {}) {
     const journal = operations.filter(row=>row.type==='expense' && row.date?.length>=7);
     const name = row => normalize(row.description || row.note || row.comment);
     const term = row => {
@@ -147,12 +147,26 @@
       if (/mao\s*bot|мао\s*бот/u.test(name(row))) return 3;
       return null;
     };
-    const currentRecurring = journal.filter(row=>row.date.startsWith(month)&&term(row)!=null);
-    const spread = journal.filter(row=>{
+    const coverageFor=row=>{
+      const settings=coverage[row.id]??{};
+      const start=settings.start||row.date.slice(0,7);
+      const share=settings.share??1;
       const months=term(row);
-      const from=row.date.slice(0,7);
-      return months && month>=from && month<shiftMonth(from,months);
-    }).map(row=>({row, months:term(row), amount:(num(row.amount)??0)/term(row)}));
+      if (!months || !/^\d{4}-(0[1-9]|1[0-2])$/.test(start) ||
+          !Number.isFinite(share)||share<0||share>1) return null;
+      return {start,share,months};
+    };
+    const currentRecurring = journal.filter(row=>row.date.startsWith(month)&&coverageFor(row)!=null);
+    const spread=[];
+    for(const row of journal){
+      const rule=coverageFor(row);
+      if(!rule||month<rule.start||month>=shiftMonth(rule.start,rule.months)) continue;
+      const offset=(Number(month.slice(0,4))-Number(rule.start.slice(0,4)))*12+
+        Number(month.slice(5))-Number(rule.start.slice(5));
+      const cents=Math.round((num(row.amount)??0)*rule.share*100);
+      const part=Math.floor(cents/rule.months)+(offset<cents%rule.months?1:0);
+      spread.push({row,months:rule.months,amount:part/100});
+    }
     return {spread, paid:sum(currentRecurring.map(row=>num(row.amount)??0)),
       attributable:sum(spread.map(x=>x.amount)),
       termCandidates:journal.filter(row=>row.date.startsWith(month)&&(/amo\s*crm|mao\s*bot|лицензи|подписк/u.test(name(row))||term(row)!=null))};
