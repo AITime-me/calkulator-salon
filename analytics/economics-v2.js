@@ -144,6 +144,18 @@ const StudioEconomicsV2 = (() => {
     }
     return {before,after,included:before.length,excluded:excluded.length,unresolved:excluded,common};
   }
-  return {unit,target,business,materialEstimate,distribute,recognizeCourse,offer,termsFor,allocationByGroup,cashBridge,comparePlans};
+  function materialPool({purchases,units,manualUnits=0,manualCost=0,complete=false,opening=null,closing=null}){
+    if(![purchases,units,manualUnits,manualCost].every(known)||manualUnits>units)return {status:'unknown',perUnit:null};
+    const hasStock=opening!=null||closing!=null;
+    if(hasStock&&![opening,closing].every(known))return {status:'unknown',perUnit:null};
+    const available=purchases+(hasStock?opening-closing:0)-manualCost;
+    const remaining=units-manualUnits;
+    if(available<0)return {status:'conflict',remainingCost:available,perUnit:null};
+    if(!remaining||(!available&&!hasStock))return {status:'unknown',remainingCost:available,perUnit:null};
+    return {status:hasStock&&complete?'confirmed':'estimated',partial:!complete,
+      remainingCost:available,perUnit:available/remaining};
+  }
+
+  return {unit,target,business,materialEstimate,distribute,recognizeCourse,offer,termsFor,allocationByGroup,cashBridge,comparePlans,materialPool};
 })();
 if (typeof module !== 'undefined') module.exports = StudioEconomicsV2;

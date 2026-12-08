@@ -72,3 +72,10 @@ test('catalog price simulations require agreement on regular sales and keep prep
  assert.equal(r.included,1);assert.deepEqual(r.unresolved,['unknown']);
  assert.equal(Math.round(business(r.after,30).profit-business(r.before,30).profit),18);
 });
+test('manual portion is not double-counted and negative remainder is a conflict',()=>{
+ const {materialPool}=require('../analytics/economics-v2');
+ assert.equal(materialPool({purchases:100,units:10,manualUnits:2,manualCost:20}).perUnit,10);
+ assert.equal(materialPool({purchases:0,units:3}).perUnit,null);
+ assert.equal(materialPool({purchases:20,units:10,manualUnits:2,manualCost:30}).status,'conflict');
+ assert.equal(materialPool({purchases:0,opening:10,closing:10,units:2,complete:true}).perUnit,0);
+});

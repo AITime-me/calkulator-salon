@@ -129,7 +129,8 @@ function mountMaterialReview(host,{period,read,save,format}){
       line.append(choose(membership[key],[...groups,'Не потребляет'],g=>save('materialMembership',{[key]:g})));
       serviceTable.append(line);
     }
-    const mean=purchases>0?StudioEconomicsV2.materialEstimate([{purchases,units}]):null;
+    const estimate=StudioEconomicsV2.materialPool({purchases,units});
+    const mean=estimate.perUnit;
     const months=new Set(entries.map(r=>r.date.slice(0,7)));
     result.textContent='Закупки группы: '+format(purchases)+' · строк потребления: '+units+
       ' · оценка за строку: '+format(mean)+' · месяцев с записями: '+months.size+
