@@ -44,6 +44,7 @@
       const current = stored();
       const updated = {...current, [part]: {...current[part], ...changes}};
       localStorage.setItem(serviceKey, JSON.stringify(updated));
+      if(['expenseClasses','recurringClasses','recognizedLines','materialMembership','materialAssignments','materialPolicy','monthReviews'].includes(part))queueMicrotask(render);
     }
     function col(label,key,section) {
       const active = state[section+'Sort'] === key;
@@ -75,7 +76,7 @@
       rate?((now-before)>0?'+':'')+points(now-before):signed(now-before);
     const classValue=v=>'<b class="'+color(v)+'">'+signed(v)+'</b>';
     const availableMonths=()=>[...new Set([...adapter.months(),...Object.keys(stored().comparison??{}),...source.visits.map(row=>row.date.slice(0,7))])].sort();
-    const monthData=()=>D.analyze(adapter,state.month,source,stored());
+    const monthData=()=>D.analyze(adapter,state.month,source,stored(),'normalized');
 
     function summaryCards(period,previous) {
       const a=period.summary,b=previous.known&&state.month<today().slice(0,7)?previous.summary:{};
@@ -95,7 +96,7 @@
       const s=p.summary;
       const pieces=[
         ['masters','Выплаты мастерам',p.payroll.mastersTotal],
-        ['payroll','Остальной учтённый ФОТ',s.fot-p.payroll.mastersTotal],
+        ['payroll','Остальные выплаты',s.fot-p.payroll.mastersTotal],
         ['materials','Материалы',p.supplies.paid],
         ['other','Другие расходы',s.totalWithRent-s.fot-p.supplies.paid],
         ['result','Прибыль',s.netProfit],
@@ -211,11 +212,11 @@
     function loadCard(p) {
       const saved=stored();
       const closed=saved.monthReviews?.[p.month]?.at(-1);
-      const {common,plan,revenue,totals}=closed?.locked?closed:monthLoad(p,saved,model.periodicExpenses);
+      const {common,plan,revenue,totals}=closed?.locked?closed:p.load;
       return '<details class="sa-note"><summary>Общая расходная нагрузка · '+percent(core.ratio(common,revenue))+'</summary>'+
-        metrics([['Общий пул студии',cash(common)],['Ведомость услуг и товары',cash(revenue)],
+        metrics([['Общие расходы студии',cash(common)],['Ведомость услуг и товары',cash(revenue)],
           ['После распределения известных периодических оплат',cash(plan)],['Нормализованный коэффициент',percent(core.ratio(plan,revenue))]])+
-        '<p>Реконструкция, не касса. Не классифицировано: '+cash(totals.unknown)+
+        '<p>Расходы без категории: '+cash(totals.unknown)+
         '. Разница начисленного и проведённого ФОТ: '+signed(p.postedDifference)+
         '. Касса услуг минус ведомость: '+signed(p.revenueDifference)+'.</p></details>';
     }
@@ -234,19 +235,17 @@
         field('Мастер','<select data-field="master">'+option('','Все мастера',state.master)+masters.map(([id,name])=>option(id,name,state.master)).join('')+'</select>')+
         field('Категория','<select data-field="category">'+option('','Все категории',state.category)+categories.map(x=>option(x,x,state.category)).join('')+'</select></div></div>')+
         summaryCards(p,previous)+(state.master||state.category?'<p class="sa-muted">Сводка относится ко всей студии. Фильтр применён к услугам ниже.</p>':'')+
-        loadCard(p)+'<details class="sa-note"><summary>Проверка месяца и ревизии</summary><div id="sa-month-review"></div></details><details class="sa-note" id="sa-material-history"><summary>Материалы · история по группам</summary><div></div></details>'+moneyMap(p)+bars('Расчётная прибыль после распределения всех затрат',rows,state.rank,state.rank==='profitRatio'?percent:signed,'profit')+
+        loadCard(p)+'<details class="sa-note"><summary>Проверка данных</summary><div id="sa-month-review"></div></details><details class="sa-note" id="sa-material-history"><summary>Материалы · история по группам</summary><div></div></details>'+moneyMap(p)+bars('Расчётная прибыль после распределения всех затрат',rows,state.rank,state.rank==='profitRatio'?percent:signed,'profit')+
         bars('Предельная стоимость материалов на процедуру',rows,'limit',signed,'materials')+
         '<div class="sa-charts">'+bars('Завершённые визиты',rows,'count',number)+bars('Занятое время, часов',rows,'hours',number)+
-        bars('Расчётная прибыль на час',rows,'perHour',signed)+'</div>'+growth(rows,p)+
+        bars('Расчётная прибыль на час',rows,'perHour',signed)+'</div>'+(p.preliminary?'':growth(rows,p))+
         '<div id="sa-service-detail"></div><details class="sa-note" id="sa-units-table"'+(state.tableOpen?' open':'')+'><summary>Подробная таблица услуг</summary>'+
         '<div class="sa-table-wrap" role="region" tabindex="0" aria-label="Таблица экономики услуг"><table><thead><tr>'+
-        [['Услуга','name'],['Записи','observed'],['Визиты','count'],['Средняя цена','check'],['Выручка','revenue'],['Мастер','payout'],
-          ['Материалы','materials'],['Переменные','variable'],['Маржинальный доход','margin'],['Общие расходы','overhead'],
-          ['Расчётная прибыль','profit'],['Прибыль с процедуры','perSale'],['Прибыль на час','perHour'],['Предел материалов','limit']]
+        [['Услуга','name'],['Количество','observed'],['Цена','check'],['Себестоимость','costUnit'],
+          ['Прибыль с процедуры','perSale'],['Рентабельность','profitRatio'],['Минимальный чек','minPrice'],['Прибыль за месяц','profit']]
           .map(([label,key])=>col(label,key,'unit')).join('')+'</tr></thead><tbody>'+
         table.map(row=>'<tr><th><button class="sa-link" data-service="'+escape(row.id)+'">'+escape(row.name)+'</button></th>'+
-          [number(row.observed||null),number(row.count),cash(row.check),cash(row.revenue),cash(row.payout),cash(row.materials),cash(row.variable),
-            cash(row.margin),cash(row.overhead),signed(row.profit),signed(row.perSale),signed(row.perHour),signed(row.limit)]
+          [number(row.observed),cash(row.check),row.missingMaterial?'от '+cash(row.costUnit):cash(row.costUnit),row.missingMaterial?'до '+signed(row.perSale):signed(row.perSale),row.missingMaterial?'до '+percent(row.profitRatio):percent(row.profitRatio),row.missingMaterial?'от '+cash(row.minPrice):cash(row.minPrice),row.missingMaterial?'до '+signed(row.profit):signed(row.profit)]
             .map(value=>'<td>'+value+'</td>').join('')+'</tr>').join('')+'</tbody></table></div></details>'+
         reconciliation(p)+'<details class="sa-note"><summary>История закупок материалов</summary><dl class="sa-bridge">'+
         materialHistory.map(({month,supplies,entries})=>'<div><dt>'+escape(adapter.monthLabel(month))+'</dt><dd>'+
@@ -271,7 +270,7 @@
       const possibleBudget=stored().costs?.[row.id];
       box.innerHTML='<section class="sa-detail"><h3>'+escape(row.name)+'</h3>'+
         metrics([['Записи с суммой',number(row.observed)],['Цена по прайсу',row.price!=null?cash(row.price):row.priceFrom!=null?'от '+cash(row.priceFrom):'—'],
-          ['Начислено мастерам',cash(row.payout)],['Материалы',cash(row.materials)],['Переменные затраты сверх мастера и материалов',cash(row.variable)],
+          ['Начислено мастерам',cash(row.payout)],['Материалы',row.missingMaterial?'Требуют уточнения':cash(row.materials)],['Переменные затраты сверх мастера и материалов',cash(row.variable)],
           ['Распределённые общие расходы',cash(row.overhead)],['Расчётная прибыль',signed(row.profit)],['Предельные материалы / процедура',signed(row.limit)]])+
         '<p>Длительность: '+number(row.duration)+' мин'+(row.durationSource?' · '+escape(row.durationSource):'')+'. Распределённые закупки: '+
           cash(row.bought)+'; применено: '+escape(row.mode)+'.</p>'+
@@ -283,6 +282,8 @@
             '</td><td>'+signed(r.profit)+'</td></tr>').join('')+'</tbody></table></div>':'')+
         (catalog?'<form id="sa-norm" data-id="'+escape(row.id)+'" class="sa-filters">'+
           field('Норма материалов для выбранного месяца, ₽','<input name="norm" type="number" min="0" step=".01" value="'+escape(norm??'')+'" placeholder="Использовать закупки">')+
+          field('Группа общих расходов','<input name="economicGroup" value="'+escape(stored().economicGroups?.[row.id]?.id??'')+'" placeholder="По выручке студии">')+
+          field('Как распределять внутри группы','<select name="allocationMode">'+option('revenue','По выручке',stored().economicGroups?.[row.id]?.mode??'revenue')+option('visits','По посещениям',stored().economicGroups?.[row.id]?.mode)+'</select>')+
           field('Уточнённая длительность, мин','<input name="minutes" type="number" min="1" step="1" value="'+escape(possibleBudget?.minutes??'')+'">')+
           (possibleBudget?.materials!=null?'<span>Из карточки: '+cash(possibleBudget.materials)+'</span>':'')+
           '<button class="sa-button">Сохранить уточнение</button></form>':'')+
@@ -293,20 +294,28 @@
     }
 
     function initial(row) {
+      const variants=stored().pricePlans?.[state.month]?.variants??{};
+      const masters=[...new Set(row.entries.map(e=>e.master))];
+      const rule=(masters.length===1?variants[JSON.stringify([row.id,masters[0]])]:null)??variants[JSON.stringify([row.id,''])];
+      if(rule&&core.num(rule.fixed)!=null&&core.num(rule.rate)!=null){
+        return {price:rule.price??row.price??row.check,count:row.observed,materials:rule.material??row.materialsPerSale??'',
+          payMode:rule.rate?(rule.fixed?'mixed':'percent'):'fixed',fixed:rule.fixed,rate:rule.rate,
+          observedPay:core.ratio(row.payout,row.observed),duration:row.duration??'',target:0};
+      }
       return {price:row.check??'',count:row.observed,materials:row.materialsPerSale??'',payMode:'observed',
-        fixed:core.ratio(row.payout,row.observed)??'',rate:'',duration:row.duration??'',target:0};
+        observedPay:core.ratio(row.payout,row.observed),fixed:core.ratio(row.payout,row.observed)??'',rate:'',duration:row.duration??'',target:0};
     }
 
     function expandRange(input,value) {
       if(value<=Number(input.max))return;
-      const step=Number(input.step);
+      const step=Number(input.dataset.increment)||1;
       const min=Number(input.min);
       input.max=min+Math.ceil((value*1.2-min)/step)*step;
     }
 
     function payControls(group, values, edited) {
       const price=core.num(values.price);
-      const fixed=core.num(values.fixed);
+      const fixed=values.payMode==='observed'?values.observedPay:core.num(values.fixed);
       const rate=core.num(values.rate);
       const percentMode=values.payMode==='percent';
       const mixed=values.payMode==='mixed';
@@ -319,7 +328,7 @@
         for(const input of group.querySelectorAll('input[name="'+name+'"]')) {
           if(input===edited)continue;
           if(input.type==='range'&&name==='fixed')expandRange(input,value);
-          input.value=value==null?'':core.money(value);
+          input.value=value==null?'':name==='fixed'&&percentMode?core.money(value):value;
         }
       }
       const hint=group.querySelector('[data-pay-info]');
@@ -340,23 +349,27 @@
       const control=(label,key,value,step=1)=>field(label,'<input type="number" data-global="'+key+'" min="0" step="'+step+'" value="'+escape(value)+'">');
       const slider=(label,key,value,baseline,step,{minimum=step,cap=null,global=false,inputMin=0,rangeMin=0}={})=>{
         const parsed=core.num(value);
-        const displayed=parsed==null?'':core.money(parsed);
+        const displayed=parsed==null?'':parsed;
         const binding=(global?' data-global="':' name="')+key+'"';
         const maximum=cap??Math.max(minimum,Math.ceil(Math.max(parsed??0,baseline??0)*2/step)*step);
         return '<label class="sa-slider"'+(key==='rate'?' data-rate-control':'')+'><span'+
           (key==='fixed'?' data-pay-label':'')+'>'+label+'</span><input type="number" min="'+inputMin+'"'+
           (cap==null?'':' max="'+cap+'"')+' step="'+(key==='count'?1:'any')+'"'+binding+
           ' value="'+escape(displayed)+'"><input type="range"'+binding+' min="'+rangeMin+'" max="'+maximum+
-          '" step="'+step+'" value="'+escape(parsed==null?rangeMin:displayed)+'" aria-label="'+label+' — бегунок"></label>';
+          '" step="any" data-increment="'+step+'" value="'+escape(parsed==null?rangeMin:displayed)+'" aria-label="'+label+' — бегунок"></label>';
       };
+      const catalog=[...p.index.ids.values()].filter(row=>!row.id.startsWith('directory:')||
+        !source.services.some(service=>core.normalize(service.name)===core.normalize(row.name)));
       modelPanel.innerHTML='<section class="card sa-panel"><div class="sa-head"><h2>Моделирование цены и продаж</h2>'+
         field('Месяц','<select data-field="month">'+monthOptions(months,state.month)+'</select>')+'</div>'+
         (state.master||state.category?'<p class="sa-muted">Срез из «Экономики услуг»: '+escape(state.master||'все мастера')+' · '+escape(state.category||'все категории')+'.</p>':'')+
         '<div class="sa-filters">'+field('Добавить услугу','<select id="sa-scenario-add"><option value="">Выберите услугу</option>'+
-          [...rows].sort((a,b)=>a.name.localeCompare(b.name,'ru')).filter(row=>!forms.has(row.id)).map(row=>option(row.id,row.name,'')).join('')+'</select>')+
+          [...rows].sort((a,b)=>a.name.localeCompare(b.name,'ru')).filter(row=>!forms.has(row.id)).map(row=>option(row.id,row.name,'')).join('')+
+          '<optgroup label="Расчёт цены по справочнику">'+catalog.filter(row=>row.active!==false&&!data.has(row.id))
+            .map(row=>option('catalog:'+row.id,row.name,'')).join('')+'</optgroup></select>')+
           '<button type="button" class="sa-button sa-subtle" data-reset>Сбросить сценарий</button></div>'+
-        slider('Дополнительная реклама, ₽','ad',state.ad??0,p.serviceRevenue*.04,100,{global:true})+
-        '<details class="sa-note"><summary>Смены и дополнительные постоянные расходы</summary><div class="sa-filters">'+
+        '<details class="sa-note"><summary>Дополнительные расходы и смены</summary><div class="sa-filters">'+
+          slider('Дополнительная реклама, ₽','ad',state.ad??0,p.serviceRevenue*.04,100,{global:true})+
           control('Смены менеджера','shifts',state.shifts??p.payroll.managerShifts)+
           slider('Доп. постоянные расходы, ₽','extra',state.extra??0,500,100,{global:true})+'</div></details>'+
         [...forms.entries()].map(([id,values])=>{
@@ -366,7 +379,7 @@
             ' · '+row.observed+' записей · '+cash(core.ratio(row.payout,row.observed))+' мастеру / запись · '+cash(row.materialsPerSale)+
             ' материалы / запись · '+number(row.duration)+' мин</div>'+
             '<div class="sa-base-line">Маржинальный доход '+cash(row.margin)+' · расчётная прибыль '+signed(row.profit)+' · '+signed(row.perSale)+' / процедура</div>'+
-            '<div class="sa-sliders">'+slider('Новая цена, ₽','price',values.price,row.check,10)+
+            '<div class="sa-sliders">'+slider('Новая цена, ₽','price',values.price,row.check,50)+
               slider('Продажи за месяц','count',values.count,row.observed,1,{minimum:50})+slider('Материалы / процедура, ₽','materials',values.materials,row.materialsPerSale,10)+'</div>'+
             '<div class="sa-filters sa-pay-controls">'+
             field('Правило выплаты','<select name="payMode">'+
@@ -374,17 +387,15 @@
                 .map(([key,label])=>option(key,label,values.payMode)).join('')+'</select>')+
             '</div><div class="sa-sliders">'+slider('Процент мастера','rate',values.rate,0,1,{cap:100})+
             slider('Выплата мастеру, ₽','fixed',values.fixed,500,10)+
-            slider('Длительность, мин','duration',values.duration,60,5,{inputMin:1,rangeMin:5})+'</div><p class="sa-muted" data-pay-info></p>'+
+            slider('Длительность, мин','duration',values.duration,60,5,{inputMin:1,rangeMin:1})+'</div><p class="sa-muted" data-pay-info></p>'+
             '<div data-model-result></div>'+
             (forms.size>1?'<button class="sa-button sa-subtle" type="button" data-remove-scenario="'+escape(id)+'">Убрать из сценария</button>':'')+
             '</fieldset>';
         }).join('')+
-        '<div id="sa-scenario-total" aria-live="polite"></div><details class="sa-note"><summary>Новый прайс · услуга, курс или комплекс</summary><div data-business-comparison></div><div data-price-planner></div></details></section>';
+        '<div id="sa-scenario-total" aria-live="polite"></div><details class="sa-note"><summary>Цены и предложения · разовая услуга, курс, комплекс, акция</summary><div data-business-comparison></div><div data-price-planner></div></details></section>';
       for(const group of modelPanel.querySelectorAll('[data-model-id]')) {
         payControls(group,forms.get(group.dataset.modelId));
       }
-      const catalog=[...p.index.ids.values()].filter(row=>!row.id.startsWith('directory:')||
-        !source.services.some(service=>core.normalize(service.name)===core.normalize(row.name)));
       const saved=stored();
       const variants=saved.pricePlans?.[state.month]?.variants??{};
       const lines=p.entries.map(row=>({...row,regularConfirmed:saved.regularSales?.[row.id]===true}));
@@ -392,15 +403,38 @@
       const comparison={...saved.comparison};
       if(prepared.included||!comparison[state.month])comparison[state.month]=prepared;
       mountBusinessComparison(modelPanel.querySelector('[data-business-comparison]'),comparison,state.month);
-      const planner={catalog,
-        month:state.month,read:stored,save:store,referenceLoad:(()=>{const base=monthLoad(p,saved,model.periodicExpenses);return core.ratio(base.plan,base.revenue);})()};
+      const planner={catalog,observations:p.view(),otherRate:core.ratio(p.variable,p.revenue),
+        month:state.month,read:stored,save:store,referenceLoad:(()=>{const base=p.load;return core.ratio(base.plan,base.revenue);})()};
       mountPricePlanner(modelPanel.querySelector('[data-price-planner]'),planner);
       const offerPanel=document.getElementById('sa-offer-planner');
       if(offerPanel)mountPricePlanner(offerPanel,planner);
-      updateScenario(p,data);
+      activePeriod=p;activeRows=data;updateScenario(p,data);
     }
 
-    function updateScenario(period,data) {
+    // Keep controls and expanded details mounted during a drag. Only patch the
+    // changing result attributes/text; the template is never attached as a replacement panel.
+    function updateMarkup(host,html){
+      const template=document.createElement('template');template.innerHTML=html;
+      function merge(parent,next){
+        for(let i=0;i<next.childNodes.length;i++){
+          const incoming=next.childNodes[i],old=parent.childNodes[i];
+          if(!old){parent.append(incoming.cloneNode(true));continue;}
+          if(old.nodeName!==incoming.nodeName){old.replaceWith(incoming.cloneNode(true));continue;}
+          if(old.nodeType===Node.TEXT_NODE){if(old.data!==incoming.data)old.data=incoming.data;continue;}
+          if(old.nodeType!==Node.ELEMENT_NODE)continue;
+          for(const attr of [...old.attributes]){
+            if(attr.name==='open'&&old.tagName==='DETAILS')continue;
+            if(!incoming.hasAttribute(attr.name))old.removeAttribute(attr.name);
+          }
+          for(const attr of incoming.attributes)if(old.getAttribute(attr.name)!==attr.value)old.setAttribute(attr.name,attr.value);
+          merge(old,incoming);
+        }
+        while(parent.childNodes.length>next.childNodes.length)parent.lastChild.remove();
+      }
+      merge(host,template.content);
+    }
+    let activePeriod,activeRows;
+    function updateScenario(period=activePeriod,data=activeRows) {
       if(!document.getElementById('sa-scenario-total'))return;
       if(!period)period=monthData();
       if(!data)data=new Map(period.view(state.master,state.category).map(row=>[row.id,row]));
@@ -415,44 +449,39 @@
       }
       for(const [index,row] of result.details.entries()){
         const slot=groups[index].querySelector('[data-model-result]');
-        const target=slot.querySelector('[name="target"]');
-        const active=target===document.activeElement;
-        const targetsOpen=!!slot.querySelector("[data-price-targets][open]");
-        slot.innerHTML=modelEconomics(row,result)+volumeChart(row)+modelBounds(row);
-        if(targetsOpen)slot.querySelector("[data-price-targets]").open=true;
-        if(active)slot.querySelector('[name="target"]').replaceWith(target);
-        if(active)target.focus({preventScroll:true});
+        updateMarkup(slot,modelEconomics(row,result)+volumeChart(row)+modelBounds(row));
       }
-      panel.innerHTML='<section class="sa-block"><h3>Итог по студии</h3><p>Историческая модель выбранных строк. Для сравнения планов на одной базе используйте «Новый прайс».</p>'+
-        metrics([['Модель от исторического результата',cash(result.profit)],['Изменение прибыли студии',classValue(result.profitDelta)],
-          ['Прогноз рентабельности',percent(result.profitRate)],['Эффект за год при тех же условиях',signed(result.annual)]])+
+      updateMarkup(panel,'<section class="sa-block"><h3>Итог по студии</h3><p>Прибыль рассчитана с учётом выбранных изменений.</p>'+
+        metrics([[activePeriod.preliminary?'Предварительная модель студии':'Прибыль студии по модели',cash(result.profit)],['Изменение прибыли студии',classValue(result.profitDelta)],
+          ['Прогноз рентабельности',percent(result.profitRate)],['Общие расходы в прогнозной выручке',percent(result.forecastLoad)]])+
         '<p>Выручка выбранных услуг: '+cash(result.oldSales)+' → '+cash(result.newSales)+
         ' · изменение переменных затрат: '+signed(result.variableDelta)+' · изменение рабочего времени: '+number(result.hoursDelta)+' ч.</p>'+
         (groups.length>1?'<p>Общий рекламный бюджет и другие дополнительные расходы ('+cash(result.fixedExtra)+
           ') учтены один раз в прогнозе студии, а не распределены по услугам. Общий предел рекламы: '+cash(result.maxAd)+'.</p>':'')+
-        '</section>';
+        '</section>');
     }
 
     function modelEconomics(row,result) {
       const lines=(items)=>'<dl class="sa-bridge">'+items.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+value+'</dd></div>').join('')+'</dl>';
-      const common=core.ratio(row.base.overhead,row.base.observed);
+      const common=row.base.referenceOverhead??core.ratio(row.base.overhead,row.base.observed);
       const priced=StudioEconomicsV2.unit({price:row.price, fixed:row.fixedPay, rate:row.payRate,
         material:row.materials, overhead:common, otherRate:row.otherRate});
+      const conditional=row.base.missingMaterial&&row.materials===0;
       const targetPrices=[0,5,6,7,8,9,10,15,20].map(pct=>{
         const result=StudioEconomicsV2.target(priced,pct/100);
-        return [pct+'%',result.status==='unreachable'?'Недостижимо':cash(result.price)];
+        return [pct+'%',result.status==='unreachable'?'Недостижимо':(conditional?'от ':'')+cash(result.price)];
       });
       return '<section class="sa-block"><h3>Экономика одной процедуры</h3>'+
-        metrics([['Остаётся с каждой дополнительной продажи',classValue(row.variablePerSale)],
+        metrics([['Общие расходы месяца, % выручки',percent(core.ratio(activePeriod.load.plan,activePeriod.load.revenue))],['Полная себестоимость',(conditional?'от ':'')+cash(priced.fullCost)],['Рентабельность',percent(priced.margin)],['Минимальный чек для прайса',(conditional?'от ':'')+cash(StudioEconomicsV2.target(priced,0).price)],['Остаётся с каждой дополнительной продажи',classValue(row.variablePerSale)],
           ['Расчётная прибыль с процедуры',classValue(priced.profit)],['Расчётная прибыль на час',signed(row.hour)]])+
         lines([['Сценарная цена',cash(row.price)],['Мастер',cash(row.payPerSale)+' · '+percent(core.ratio(row.payPerSale,row.price))],
-          ['Материалы',cash(row.materials)],['Переменная оплата менеджера',cash(row.managerPerSale)],
+          ['Материалы',row.base.missingMaterial&&row.materials===0?'Не подтверждены · расчёт без материалов':cash(row.materials)],['Переменная оплата менеджера',cash(row.managerPerSale)],
           ['Налоги · историческая доля',cash(row.taxPerSale)],['Эквайринг · историческая доля',cash(row.acquiringPerSale)],
           ['Общие расходы на процедуру · база выбранного месяца',cash(common)]])+
         '<details data-price-targets class="sa-note"><summary>Минимальный чек для заданной рентабельности</summary>'+lines(targetPrices)+'</details>'+
         '</section><section class="sa-block"><h3>Экономика за месяц</h3>'+
         metrics([['Расчётная прибыль услуги',classValue(row.profit)],['Изменение относительно факта',classValue(row.profit-row.base.profit)],
-          ['Прогноз прибыли всей студии',cash(result.profit)]])+
+          [activePeriod.preliminary?'Предварительная прибыль студии':'Прибыль студии по модели',cash(result.profit)]])+
         lines([['Процедуры',number(row.qty)],['Выручка',cash(row.revenue)],['Мастерам',cash(row.payout)],['Материалы',cash(row.materialCost)],
           ['Остальные переменные расходы',cash(row.other)],['Распределённые общие расходы',cash(row.base.overhead)],
           ['Дополнительная реклама',row.assignedAd==null?'В общем итоге':cash(row.assignedAd)],
@@ -461,24 +490,28 @@
 
     function volumeChart(row) {
       const volumes=[...new Set([0,1,row.qty,10,row.positiveQty].filter(v=>v!=null&&v<=Math.max(50,row.qty*2)))].sort((a,b)=>a-b);
-      const max=Math.max(10,row.qty+1,...volumes);
+      const max=Math.max(10,row.qty+1,row.base.observed,row.even??0,...volumes);
       const profit=qty=>qty*row.variablePerSale-row.effectiveFixed;
-      const low=Math.min(0,profit(0),profit(max));
-      const high=Math.max(0,profit(0),profit(max));
+      const low=Math.min(0,row.base.profit,profit(0),profit(max));
+      const high=Math.max(0,row.base.profit,profit(0),profit(max));
       const x=qty=>68+qty/max*510;
       const y=value=>139-(value-low)/(high-low||1)*108;
-      return '<section class="sa-block"><h3>Как объём влияет на прибыль</h3>'+
+      return '<section class="sa-block"><h3>Месячная прибыль: '+escape(row.base.name)+'</h3>'+
         '<svg class="sa-volume" viewBox="0 0 600 182" role="img" aria-label="Расчётная прибыль за месяц по объёму процедур">'+
         '<text x="8" y="17">Прибыль, ₽</text><path class="sa-axis" d="M68 29V144H578"/>'+
         '<line class="sa-zero" x1="68" x2="578" y1="'+y(0)+'" y2="'+y(0)+'"/>'+
         '<text x="56" y="'+(y(0)+4)+'" text-anchor="end">0 ₽</text>'+
         '<line class="sa-volume-line" x1="68" x2="578" y1="'+y(profit(0))+'" y2="'+y(profit(max))+'"/>'+
         '<line class="sa-zero" x1="'+x(row.qty)+'" x2="'+x(row.qty)+'" y1="'+y(row.profit)+'" y2="144"/>'+
-        '<circle cx="'+x(row.qty)+'" cy="'+y(row.profit)+'" r="5"/>'+
+        [[row.base.observed,row.base.profit,'Факт'],[row.qty,row.profit,'Модель'],[row.even,profit(row.even),'Безубыточность']].filter(([q])=>q!=null).map(([q,v,label])=>{
+          const tip=label+': '+number(q)+' шт. · '+cash(v);
+          return '<circle tabindex="0" data-tip="'+escape(tip)+'" aria-label="'+escape(tip)+'" cx="'+x(q)+'" cy="'+y(v)+'" r="6"><title>'+escape(tip)+'</title></circle>';
+        }).join('')+
+        '<text x="62" y="30" text-anchor="end">'+number(high)+'</text><text x="62" y="144" text-anchor="end">'+number(low)+'</text>'+
         '<text x="68" y="160">0</text><text x="578" y="160" text-anchor="end">'+number(max)+'</text>'+
-        '<text x="578" y="177" text-anchor="end">Процедуры</text></svg>'+
+        '<text x="578" y="177" text-anchor="end">Процедуры</text></svg><output data-volume-tip></output>'+
         '<p>Выбрано: <b>'+number(row.qty)+'</b> · '+classValue(row.profit)+
-        ' · выход в плюс: <b>'+ (row.positiveQty==null?'не достигается при росте объёма':number(row.positiveQty)+' процедур')+'</b></p>'+
+        ' · выход в плюс: <b>'+ (row.positiveQty==null?'не достигается при росте объёма':'количество: '+number(row.positiveQty))+'</b></p>'+
         '<div class="sa-filters">'+volumes.map(qty=>'<span>'+number(qty)+' → '+classValue(profit(qty))+'</span>').join('')+'</div>'+
         '<p class="sa-muted">Одна дополнительная продажа: '+classValue(row.variablePerSale)+'. Линия — расчёт, не прогноз спроса.</p></section>';
     }
@@ -486,7 +519,7 @@
     function modelBounds(row) {
       return '<section class="sa-block"><h3>Границы выгодности</h3>'+
         field('Целевая прибыль с процедуры, ₽','<input type="number" name="target" min="0" step=".01" value="'+escape(forms.get(row.base.id).target??0)+'">')+
-        '<dl class="sa-bridge"><div><dt>Минимальная безубыточная цена</dt><dd>'+cash(row.priceEven)+'</dd></div>'+
+        '<dl class="sa-bridge"><div><dt>Цена для покрытия месячных расходов при выбранном объёме</dt><dd>'+cash(row.priceEven)+'</dd></div>'+
         '<div><dt>Цена для цели</dt><dd>'+cash(row.priceTarget)+'</dd></div>'+
         '<div><dt>Предел материалов на процедуру</dt><dd>'+signed(row.materialLimit)+'</dd></div>'+
         '<div><dt>Процедур для прежнего результата</dt><dd>'+number(row.same)+'</dd></div>'+
@@ -567,22 +600,22 @@
     function renderPeriodic(operations,month,main) {
       const terms=stored().terms||{};
       const periodic=model.periodicExpenses(operations,month,terms,stored().coverage||{});
-      const candidate=periodic.termCandidates;
+      const candidate=operations.filter(r=>r.type==='expense'&&r.date?.startsWith(month)&&r.category!=='Фонд оплаты труда');
       return '<details class="sa-note" id="sa-periodic"'+(state.periodicOpen?' open':'')+'><summary>Лицензии и периодические платежи</summary>'+
-        '<p>Отдельный аналитический вид: делим подтверждённую оплату на месяцы использования, с указанного месяца покрытия (по умолчанию — месяц платежа). Кассовые операции и сводка остаются прежними. Неизвестный срок не подставляем.</p>'+
+        '<p>Сумма оплаты остаётся в кассе. В себестоимости учитывается только часть, относящаяся к выбранному месяцу.</p>'+
         metrics([['Расходы по сводке',main.known?cash(main.amount):'—'],['Периодические оплаты в месяце',cash(periodic.paid)],
           ['Доля платежей за этот месяц',cash(periodic.attributable)],['Расходы с распределением',main.known?cash(main.amount-periodic.paid+periodic.attributable):'—']])+
         (periodic.spread.length?'<ul>'+periodic.spread.map(({row,months,amount})=>'<li>'+escape(row.description??row.category)+
           ' · '+escape(row.date)+' · '+cash(amount)+' из '+cash(core.num(row.amount))+' · '+months+' мес.</li>').join('')+'</ul>':'')+
-        (candidate.length?'<form id="sa-terms"><div class="sa-table-wrap"><table><thead><tr><th>Оплата</th><th>Сумма</th><th>Срок, месяцев</th><th>Начало покрытия</th><th>Доля студии, %</th></tr></thead><tbody>'+
+        (candidate.length?'<form id="sa-terms"><div class="sa-table-wrap"><table><thead><tr><th>Оплата</th><th>Сумма</th><th>Срок, месяцев</th><th>Первый месяц</th></tr></thead><tbody>'+
           candidate.map(row=>{
             const defaultTerm=/mao\s*bot|мао\s*бот/u.test(core.normalize(row.description))?3:'';
             return '<tr><th scope="row">'+escape(row.description??row.category)+' · '+escape(row.date)+'</th><td>'+cash(core.num(row.amount))+
               '</td><td><input aria-label="Срок '+escape(row.description??row.category)+'" name="'+escape(row.id)+'" type="number" min="0" max="36" step="1" placeholder="Не подтверждён" value="'+escape(terms[row.id]??defaultTerm)+'"></td>'+
                 '<td><input type="month" name="start:'+escape(row.id)+'" value="'+escape(stored().coverage?.[row.id]?.start??row.date.slice(0,7))+'"></td>'+
-                '<td><input type="number" min="0" max="100" step="any" name="share:'+escape(row.id)+'" value="'+escape(100*(stored().coverage?.[row.id]?.share??1))+'"></td></tr>';
+                '</tr>';
           }).join('')+'</tbody></table></div><button class="sa-button">Сохранить только аналитические сроки</button></form>':'')+
-        '<p class="sa-muted">amoCRM — лицензия студии; срок конкретной оплаты уточняется по счёту. Timeweb: хозяйственный сдвиг автоплатежа не считаем дублем и не переносим исторические расходы между проектами автоматически.</p></details>';
+        '</details>';
     }
 
     function expenseDetail(row,main,budgets,unitCategories) {
@@ -734,14 +767,20 @@
           const id=target.dataset.field;
           state[id]=target.type==='checkbox'?target.checked:target.value;
           if(['segment','compare'].includes(id))state.tableOpen=true;
-          if (['month','master','category'].includes(id)) {forms.clear();state.shifts=null;state.selected='';}
+          if (['month','master','category'].includes(id)) {forms.clear();state.shifts=null;state.ad=0;state.extra=0;state.selected='';}
           render();
         }
         if (target.dataset.chart) {
           state.chartCats=[...expenses.querySelectorAll('[data-chart]:checked')].slice(0,3).map(x=>x.dataset.chart);
           render();
         }
-        if (target.id==='sa-scenario-add'&&target.value) addScenario(target.value);
+        if(target.id==='sa-scenario-add'&&target.value){
+          if(target.value.startsWith('catalog:')){
+            const host=modelPanel.querySelector('[data-price-planner]');host.closest('details').open=true;
+            const select=host.querySelector('select');select.value=target.value.slice(8);select.dispatchEvent(new Event('change'));
+            host.scrollIntoView({block:'center'});
+          }else addScenario(target.value);
+        }
         if (target.id==='sa-upload'&&target.files[0]) {
           try {
             const rows=await readFile(target.files[0]);
@@ -763,6 +802,7 @@
           if(value==null)delete month[key];else month[key]=value;
           const details={...current.costs?.[key],minutes:core.num(data.get('minutes'))};
           localStorage.setItem(serviceKey,JSON.stringify({...current,
+            economicGroups:{...current.economicGroups,[key]:{id:String(data.get('economicGroup')||'default'),mode:data.get('allocationMode')}},
             norms:{...current.norms,[state.month]:month},costs:{...current.costs,[key]:details}}));
         }
         else if (form.id==='sa-mapping') {
@@ -796,11 +836,27 @@
         }
         render();
       });
+      let frame=0;
       function syncModel(event) {
         if(panel!==modelPanel) return;
         const input=event.target;
         const id=input.closest('[data-model-id]')?.dataset.modelId;
         const global=input.dataset.global;
+        if(event.type==='change'&&input.tagName!=='SELECT')return;
+        if(event.type==='input'&&input.tagName==='SELECT')return;
+        if(input.type==='range'){
+          const step=Number(input.dataset.increment);
+          if(step)input.value=Math.round(input.valueAsNumber/step)*step;
+        }
+        if(input.type==='number'&&(global||id)){
+          let error=input.parentElement.querySelector('.sa-input-error');
+          const valid=input.value!==''&&input.validity.valid;
+          if(!valid){
+            if(!error){error=document.createElement('small');error.className='sa-input-error';input.parentElement.append(error);}
+            error.textContent='Проверьте значение. Показан последний корректный расчёт.';input.setAttribute('aria-invalid','true');return;
+          }
+          error?.remove();input.removeAttribute('aria-invalid');
+        }
         const group=id?input.closest('[data-model-id]'):modelPanel;
         if(global)state[global]=input.value;
         else if(id&&forms.has(id)&&input.name){
@@ -810,6 +866,7 @@
           if(key==='rate'&&values.payMode==='observed')values.payMode='percent';
           if(key==='fixed'&&values.payMode==='observed')values.payMode='fixed';
           if(key==='payMode'&&values.payMode!==input.value){
+            if(input.value==='observed'){values.fixed=values.observedPay;values.rate=null;}
             if(input.value==='percent'&&core.num(values.rate)==null&&price>0)values.rate=values.fixed/price*100;
             if(input.value==='mixed'&&values.payMode!=='mixed'){values.rate=0;}
           }
@@ -827,8 +884,21 @@
           if(other.type==='range')expandRange(other,Number(input.value));
           other.value=input.value;
         }
-        updateScenario();
+        if(!frame)frame=requestAnimationFrame(()=>{frame=0;updateScenario();});
       }
+      const showTip=event=>{
+        const point=event.target.closest?.('[data-tip]');
+        if(point)point.closest('section').querySelector('[data-volume-tip]').textContent=point.dataset.tip;
+      };
+      for(const kind of ['pointerover','pointerdown','focusin'])panel.addEventListener(kind,showTip);
+      panel.addEventListener('keydown',event=>{
+        const el=event.target;
+        if(el.type!=='range'||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return;
+        event.preventDefault();
+        const step=Number(el.dataset.increment)||1;
+        el.value=(Math.round(el.valueAsNumber/step)+(['ArrowRight','ArrowUp'].includes(event.key)?1:-1))*step;
+        el.dispatchEvent(new Event('input',{bubbles:true}));
+      });
       panel.addEventListener('input',syncModel);
       panel.addEventListener('change',syncModel);
     }

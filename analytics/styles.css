@@ -104,3 +104,16 @@
 .sa-zero{stroke-dasharray:5 4}
 .sa-volume-line{stroke:#6086ed;stroke-width:2.5}
 .sa-volume circle{fill:#6086ed;stroke:currentColor}
+
+/* Keep touch drags on the slider; avoid viewport zoom when entering an exact value. */
+.sa-slider input[type="range"] { touch-action: none; }
+@media (max-width: 760px) {
+  .sa-panel input, .sa-panel select { font-size: 16px; }
+  .sa-model-row, .sa-model-row > * { min-width: 0; max-width: 100%; }
+}
+@media (max-width: 760px) {
+  html:has(#tab-model.is-active), body:has(#tab-model.is-active) { overflow-x: clip; }
+  #studio-model, #studio-model .sa-panel { max-width: 100%; overflow-x: clip; }
+  #studio-model .sa-filters label { max-width: 100%; }
+  #studio-model .sa-filters select { min-width: 0; width: 100%; }
+}

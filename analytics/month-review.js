@@ -1,37 +1,3 @@
-function monthLoad(period,data,periodic){
-  const categories=['common','material','percentage','goods','otherProject','oneOff','unknown'];
-  const labels=['Общие','Специфические материалы','Процентные','Товары','Другой проект','Разовые','Не определено'];
-  const expenses=period.rows.filter(r=>r.type==='expense'&&r.category!=='Фонд оплаты труда');
-  const classifications=data.expenseClasses??{};
-  const mappings=data.recurringClasses??{};
-  const suggested=row=>{
-
-    if(/налог|эквайринг/i.test(row.category))return 'percentage';
-    if(row.category==='Косметика')return 'goods';
-    if(/материал/i.test(row.category)){
-      if(/для |игл/i.test(row.description??''))return 'material';
-      return 'unknown';
-    }
-    if(/коммуналка|еда и вода|интернет|реклама|сервисы/i.test(row.category))return 'common';
-    return 'unknown';
-  };
-  const classify=row=>{
-    const id=JSON.stringify([row.category,row.description??'']);
-    const template=mappings[id];
-    const material=data.materialAssignments?.[row.id];
-    const shared=material==='Общие расходники'?'common':material?'material':null;
-    return classifications[row.id]??shared??(template&&row.date>=template.from?template.kind:null)??suggested(row);
-  };
-  const totals=Object.fromEntries(categories.map(k=>[k,0]));
-  for(const row of expenses)totals[classify(row)]+=row.amount;
-  const common=totals.common+period.payroll.managerShiftPay+period.payroll.cleaningTotal;
-  const revenue=period.revenue+period.productRevenue;
-  const coverage=periodic(period.input.operations.filter(row=>row.type==='expense'&&classify(row)==='common'),
-    period.month,data.terms??{},data.coverage??{});
-  const plan=common-coverage.paid+coverage.attributable;
-  return {common,revenue,load:revenue>0?common/revenue:null,plan,totals,categories,labels,expenses,classify,classifications};
-}
-
 // Review of a month never edits ledger rows. Only overlay settings and revisions are saved.
 function mountMonthReview(host,{period,read,save,format,periodic}){
   const month=period.month;
@@ -51,7 +17,7 @@ function mountMonthReview(host,{period,read,save,format,periodic}){
     };
     host.replaceChildren(result,reopen);return;
   }
-  const {common,revenue,load,plan,totals,categories,labels,expenses,classify,classifications}=monthLoad(period,data,periodic);
+  const {common,revenue,load,plan,totals,categories,labels,expenses,classify,classifications}=StudioDecomposition.monthLoad(period,data,periodic);
   const make=(tag,text)=>{const el=document.createElement(tag);if(text!=null)el.textContent=text;return el;};
   const table=make('table'),body=make('tbody');
   for(const row of expenses){
@@ -64,6 +30,12 @@ function mountMonthReview(host,{period,read,save,format,periodic}){
     const cell=make('td');cell.append(select);tr.append(cell);body.append(tr);
     const template=make('button','Запомнить для следующих оплат');template.type='button';
     template.onclick=()=>{save('recurringClasses',{[templateKey]:{from:row.date,kind:select.value}});template.textContent='Шаблон сохранён';};
+    const similar=expenses.filter(op=>op.category===row.category&&(op.description??'')===(row.description??''));
+    if(similar.length>1){
+      const bulk=make('button','Применить ко всем совпадениям за месяц: '+similar.length);
+      bulk.type='button';bulk.onclick=()=>save('expenseClasses',Object.fromEntries(similar.map(op=>[op.id,select.value])));
+      cell.append(bulk);
+    }
     cell.append(template);
     select.onchange=()=>{
       save('expenseClasses',{[row.id]:select.value});
@@ -78,12 +50,12 @@ function mountMonthReview(host,{period,read,save,format,periodic}){
   const bridge=StudioEconomicsV2.cashBridge({cashRevenue:period.summary.totalIncome,
     cashExpenses:period.summary.totalWithRent,journalRevenue:revenue,postedPayroll:period.summary.fot,
     accruedPayroll:period.payroll.total,revenueAdjustment:recognitionDelta,expenseAdjustment:plan-common});
-  const bridgePanel=make('details');bridgePanel.append(make('summary','Переход от реконструкции к кассе'));
+  const bridgePanel=make('details');bridgePanel.append(make('summary','Почему результат отличается от денежного остатка'));
   if(bridge.bridge){
     const parts=[['Результат модели с известными уточнениями',bridge.economicResult],
       ['Кассовые поступления минус ведомость и товары',bridge.bridge.cashLessJournal],
       ['Начисленный ФОТ минус проведённый',bridge.bridge.payrollDelta],
-      ['Обратная поправка признания',bridge.bridge.recognition],
+      ['Разница по ранее оплаченным услугам',bridge.bridge.recognition],
       ['Поправка расхода по периоду',bridge.bridge.normalization],['Денежный результат',bridge.cashResult]];
     for(const [name,v] of parts)bridgePanel.append(make('p',name+': '+format(v)));
   }
@@ -92,7 +64,7 @@ function mountMonthReview(host,{period,read,save,format,periodic}){
     unresolvedZeroLines:period.without.length};
   const status=totals.unknown||period.without.length||Math.abs(period.postedDifference)>.01||
     Math.abs(period.revenueDifference)>.01?'предварительно':'расчётная оценка';
-  const results=make('p','Ведомость услуг и товары: '+format(revenue)+' · Общий пул: '+format(common)+
+  const results=make('p','Ведомость услуг и товары: '+format(revenue)+' · Общие расходы: '+format(common)+
     ' · Нагрузка: '+(load==null?'—':(load*100).toFixed(2)+'%')+' · Нормализовано по известным периодам: '+format(plan)+
     ' · Неклассифицировано: '+format(totals.unknown)+' · '+status+'.');
   const residual=make('p','Строк без положительной цены: '+period.without.length+'; фактические выплаты по ним: '+
@@ -108,7 +80,7 @@ function mountMonthReview(host,{period,read,save,format,periodic}){
   lock.onclick=()=>{
     const versions=read().monthReviews?.[month]??[];
     if(versions.at(-1)?.locked)return;
-    const frozen={...snapshot,locked:true,status,bridge,settings:{terms:data.terms??{},coverage:data.coverage??{},
+    const frozen={...snapshot,calculationInput:period.calculationInput(),locked:true,status,bridge,settings:{terms:data.terms??{},coverage:data.coverage??{},
       variants:data.pricePlans?.[month]??{},materialMembership:data.materialMembership??{},
       assignments:data.materialAssignments??{},recognizedLines:data.recognizedLines??{},classes:classifications}};
     save('monthReviews',{[month]:[...versions,frozen]});
@@ -128,6 +100,7 @@ function mountMaterialReview(host,{period,read,save,format}){
   const groups=['Перманент','Косметология','Массаж тела','Ресницы / укладка','Брови','Аппаратные','Удаление','Инъекции'];
   const group=make('select');groups.forEach(g=>group.add(new Option(g,g)));
   const window=make('select');[3,6,12].forEach(n=>window.add(new Option(n+' мес.',n)));
+  window.value=String(read().materialPolicy?.months??3);
   const result=make('p'),body=make('div');
   function draw(){
     const start=StudioAnalysisCore.shiftMonth(month,1-Number(window.value));
@@ -167,12 +140,12 @@ function mountMaterialReview(host,{period,read,save,format}){
     const estimate=StudioEconomicsV2.materialPool({purchases,units});
     const mean=estimate.perUnit;
     const months=new Set(entries.map(r=>r.date.slice(0,7)));
-    result.textContent='Закупки группы: '+format(purchases)+' · строк потребления: '+units+
+    result.textContent='Закупки группы: '+format(purchases)+' · оказано по ведомости: '+units+
       ' · оценка за строку: '+format(mean)+' · месяцев с записями: '+months.size+
       '. Без классификации: '+unknownOps.length+' закупок. Оценка по строкам, не складская норма; курсы и дозировки требуют подтверждённых единиц.';
     body.replaceChildren(opTable,serviceTable);
   }
-  group.onchange=window.onchange=draw;
+  group.onchange=draw;window.onchange=()=>{save('materialPolicy',{months:Number(window.value)});draw();};
   host.replaceChildren(group,window,result,body);draw();
 }
 
@@ -219,7 +192,7 @@ function mountRecognitionReview(host,{period,read,save,format}){
 function makeClosedReview(snapshot,format){
   const el=document.createElement('p');
   el.textContent='Зафиксировано '+snapshot.createdAt+' · '+snapshot.status+
-    '. Выручка: '+format(snapshot.revenue)+' · общий пул: '+format(snapshot.common)+
+    '. Выручка: '+format(snapshot.revenue)+' · общие расходы: '+format(snapshot.common)+
     ' · нормализованный пул: '+format(snapshot.plan)+' · ФОТ, разница: '+format(snapshot.payrollDifference)+
     '. Это сохранённая ревизия, текущие настройки её не пересчитывают.';
   return el;

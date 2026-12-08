@@ -1,5 +1,5 @@
 // An analytical overlay. No changes to cash operations, online prices or payroll.
-function mountPricePlanner(host,{catalog,month,read,save,referenceLoad}) {
+function mountPricePlanner(host,{catalog,month,read,save,referenceLoad,observations=[],otherRate=null}) {
   const E=StudioEconomicsV2;
   const settings=read().pricePlans?.[month]??{};
   const form=document.createElement('form');
@@ -17,12 +17,15 @@ function mountPricePlanner(host,{catalog,month,read,save,referenceLoad}) {
     return label(title,n);
   };
   const master=label('Исполнитель',document.createElement('input'));
+  const offerType=document.createElement('select');
+  for(const name of ['Разовая процедура','Курс','Комплекс','Акция'])offerType.add(new Option(name,name));
+  label('Формат предложения',offerType);
   const evidence=document.createElement('select');
   [['unknown','Требует уточнения'],['estimated','Сценарная оценка'],['confirmed','Подтверждено']].forEach(([v,l])=>evidence.add(new Option(l,v)));
   label('Статус условий',evidence);
   const source=label('Источник условий',document.createElement('input'));
   const fields={
-    reference:input('Референсный чек, ₽'),price:input('Цена предложения, ₽ за единицу'),
+    reference:input('Базовая цена, ₽'),price:input('Цена предложения, ₽ за единицу'),
     fixed:input('Фикс мастера за единицу, ₽'),rate:input('Процент мастера'),
     material:input('Материалы за единицу, ₽'),other:input('Менеджер, налоги и комиссии, %'),
     overhead:input('Общие расходы, ₽ за визит'),units:input('Единиц в предложении'),
@@ -61,16 +64,33 @@ function mountPricePlanner(host,{catalog,month,read,save,referenceLoad}) {
   function load(){
     const row=active.find(r=>r.id===selector.value);
     const saved=read().pricePlans?.[month]?.variants?.[key()];
-    const ref=row.price??null;
-    const values=saved??{price:ref,reference:ref,units:1,visits:1,goal:5,step:1,
-      overhead:ref!=null&&referenceLoad!=null?ref*referenceLoad:null};
+    const observed=observations.find(item=>item.id===row.id);
+    const ref=row.price??observed?.check??null;
+    const matching=(observed?.entries??[]).filter(e=>!master.value||e.master===master.value);
+    const pay=matching.length?matching.reduce((sum,e)=>sum+e.masterPayout,0)/matching.length:null;
+    const values={price:ref,reference:ref,units:1,visits:1,goal:5,step:1,fixed:pay,rate:pay==null?null:0,material:observed?.materialsPerSale,other:otherRate==null?null:otherRate*100,
+      overhead:observed?.observed?observed.overhead/observed.observed:ref!=null&&referenceLoad!=null?ref*referenceLoad:null,...Object.fromEntries(Object.entries(saved??{}).filter(([,v])=>v!=null))};
+    offerType.value=values.offerType??(values.visits>1?'Курс':'Разовая процедура');
     for(const [k,n] of Object.entries(fields))n.value=values[k]??'';
     evidence.value=values.status??'estimated';source.value=values.source??'';
     basis.value=values.payBasis??'paid';
     apply.checked=values.applyToRegular===true;
     calculate();
   }
-  selector.onchange=load;master.onchange=load;
+  function selectService(){
+    const variants=Object.keys(read().pricePlans?.[month]?.variants??{}).map(k=>{try{return JSON.parse(k);}catch{return [];}});
+    const people=[...new Set(variants.filter(([id])=>id===selector.value).map(([,m])=>m).filter(Boolean))];
+    const actual=observations.find(row=>row.id===selector.value);
+    const observed=[...new Set((actual?.entries??[]).map(e=>e.master))];
+    master.value=people.length===1?people[0]:observed.length===1?observed[0]:'';
+    load();
+  }
+  selector.onchange=selectService;master.onchange=load;
+  offerType.onchange=()=>{
+    if(offerType.value==='Разовая процедура'||offerType.value==='Акция'){fields.units.value=1;fields.visits.value=1;}
+    if(offerType.value==='Комплекс')fields.visits.value=1;
+    calculate();
+  };
   fields.reference.onchange=()=>{
     const price=num(fields.reference);
     fields.overhead.value=referenceLoad!=null&&price!=null?referenceLoad*price:'';
@@ -83,12 +103,12 @@ function mountPricePlanner(host,{catalog,month,read,save,referenceLoad}) {
     const values=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,num(v)]));
     if(evidence.value==='confirmed'&&!source.value.trim()){output.textContent='Укажите источник подтверждённых условий.';return;}
     values.status=evidence.value;values.source=source.value.trim();values.savedAt=new Date().toISOString();
-    values.payBasis=basis.value;
+    values.offerType=offerType.value;values.payBasis=basis.value;
     values.applyToRegular=apply.checked;
     save('pricePlans',{[month]:{...latest,version:1,variants:{...latest.variants,[key()]:values}}});
     calculate();output.append(' · Вариант сохранён.');
   };
-  load();
+  selectService();
 }
 
 // Rows with unresolved recognition, quantities or cost rules remain visible as exclusions.

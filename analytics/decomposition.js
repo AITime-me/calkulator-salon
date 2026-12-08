@@ -2,6 +2,7 @@
   'use strict';
   const A=typeof module!=='undefined'&&module.exports?require('./core'):root.StudioAnalysisCore;
   const {num,sum,ratio,normalize}=A;
+  const economics=()=>typeof module!=='undefined'&&module.exports?require('./economics-v2'):StudioEconomicsV2;
 
   function journalName(input) {
     const name=normalize(input);
@@ -129,9 +130,65 @@
       revenueDifference:serviceRevenue-revenue,links:paymentLinks(entries,rows),known:rows.length>0||entries.length>0};
   }
 
-  function analyze(adapter,month,source,settings) {
+function monthLoad(period,data,periodic){
+  const categories=['common','material','percentage','goods','oneOff','unknown'];
+  const labels=['Общие','Специфические материалы','Процентные','Товары','Разовые','Не определено'];
+  const expenses=period.rows.filter(r=>r.type==='expense'&&r.category!=='Фонд оплаты труда');
+  const classifications=data.expenseClasses??{};
+  const mappings=data.recurringClasses??{};
+  const suggested=row=>{
+
+    if(/налог|эквайринг/i.test(row.category))return 'percentage';
+    if(row.category==='Косметика')return 'goods';
+    if(/материал/i.test(row.category)){
+      if(/для |игл/i.test(row.description??''))return 'material';
+      return 'unknown';
+    }
+    if(/коммуналка|еда и вода|интернет|реклама|сервисы/i.test(row.category))return 'common';
+    return 'unknown';
+  };
+  const classify=row=>{
+    const id=JSON.stringify([row.category,row.description??'']);
+    const template=mappings[id];
+    const material=data.materialAssignments?.[row.id];
+    const shared=material==='Общие расходники'?'common':material?'material':null;
+    if(classifications[row.id]==='otherProject')return 'common';
+    return classifications[row.id]??shared??(template&&row.date>=template.from?template.kind:null)??suggested(row);
+  };
+  const totals=Object.fromEntries(categories.map(k=>[k,0]));
+  for(const row of expenses)totals[classify(row)]+=row.amount;
+  const common=totals.common+period.payroll.managerShiftPay+period.payroll.cleaningTotal;
+  const revenue=period.revenue+period.productRevenue;
+  const coverage=periodic(period.input.operations.filter(row=>row.type==='expense'&&classify(row)==='common'),
+    period.month,data.terms??{},Object.fromEntries(Object.entries(data.coverage??{}).map(([id,r])=>[id,{start:r.start}])));
+  const plan=common-coverage.paid+coverage.attributable;
+  return {common,revenue,load:revenue>0?common/revenue:null,plan,totals,categories,labels,expenses,classify,classifications};
+}
+
+  function analyze(adapter,month,source,settings,mode='historical') {
+    const normalized=mode==='normalized';
+    const periodic=typeof module!=='undefined'&&module.exports?require('./profit').periodicExpenses:root.StudioProfit.periodicExpenses;
+    const frozen=settings.monthReviews?.[month]?.at(-1);
+    if(normalized&&frozen?.locked&&frozen.calculationInput){
+      const snap=frozen.calculationInput;
+      adapter={...adapter,data:()=>({...snap.input,payroll:()=>snap.payroll}),summary:()=>snap.summary};
+      source=snap.source;settings=snap.settings;
+    }
+
     const all=actualPeriod(adapter,month);
     const idx=indexFor(source,all.input,settings);
+    let load;
+    if(normalized){
+      all.entries=all.entries.map(row=>settings.recognizedLines?.[row.id]?.amount!=null?
+        {...row,serviceRevenue:settings.recognizedLines[row.id].amount}:row);
+      all.revenue=sum(all.entries.map(row=>num(row.serviceRevenue)??0));
+      load=monthLoad(all,settings,periodic);
+      all.variable=(all.payroll.managerPercentPay+load.totals.percentage)*(ratio(all.revenue,load.revenue)??0);
+      all.overhead=load.plan*(ratio(all.revenue,load.revenue)??0);
+      const specific=all.rows.filter(row=>load.classify(row)==='material');
+      all.supplies=materialsByEntry(all.entries,specific.map(row=>({...row,category:'Материалы'})));
+      all.fullModelProfit=load.revenue-all.payroll.mastersTotal-all.payroll.cosmeticsTotal-all.payroll.managerPercentPay-load.totals.percentage-load.plan-load.totals.goods-load.totals.oneOff-load.totals.unknown-all.supplies.paid;
+    }
     const eligible=all.entries.filter(row=>num(row.serviceRevenue)>0);
     const without=all.entries.filter(row=>!(num(row.serviceRevenue)>0));
     const attributed=new Map();
@@ -143,6 +200,37 @@
       attributed.get(id).push(entry);
     }
     const monthTerms=settings.norms?.[month]??{};
+    const start=A.shiftMonth(month,1-(settings.materialPolicy?.months??3));
+    const inWindow=row=>row.date>=start+'-01'&&row.date.slice(0,7)<=month;
+    const poolUnits=new Map(),poolCost=new Map();
+    const membership=row=>settings.materialMembership?.[JSON.stringify([row.master,row.procedure])];
+    if(normalized){
+      for(const row of all.input.entries.filter(inWindow)){
+        const g=membership(row);if(g)poolUnits.set(g,(poolUnits.get(g)??0)+1);
+      }
+      for(const op of all.input.operations.filter(inWindow)){
+        const g=settings.materialAssignments?.[op.id];
+        if(g&&load.classify(op)==='material')poolCost.set(g,(poolCost.get(g)??0)+op.amount);
+      }
+    }
+    const groupSettings=settings.economicGroups??{};
+    const groupFor=e=>groupSettings[key(e)]??{id:'default',mode:'revenue'};
+    const groupTotals=new Map();
+    if(normalized)for(const e of eligible){
+      const group=groupFor(e), totals=groupTotals.get(group.id)??{revenue:0,visits:new Map(),approximate:false};
+      totals.revenue+=e.serviceRevenue;
+      const visit=settings.visitLinks?.[e.id]??e.visitId??e.id;
+      if(!e.visitId&&!settings.visitLinks?.[e.id])totals.approximate=true;
+      totals.visits.set(visit,(totals.visits.get(visit)??0)+e.serviceRevenue);
+      groupTotals.set(group.id,totals);
+    }
+    function assignedOverhead(e){
+      const group=groupFor(e), totals=groupTotals.get(group.id);
+      if(!totals||!all.revenue)return 0;
+      if(group.mode!=='visits')return all.overhead*e.serviceRevenue/all.revenue;
+      const visit=settings.visitLinks?.[e.id]??e.visitId??e.id;
+      return all.overhead*totals.revenue/all.revenue/totals.visits.size*e.serviceRevenue/totals.visits.get(visit);
+    }
     function view(master='',category='') {
       const to=adapter.lastDay(month);
       const base=A.unitRows({entries:eligible,visits:source.visits,index:idx,from:month+'-01',to,
@@ -153,16 +241,34 @@
         const payout=row.completePayroll?row.payrollTotal:null;
         const bought=observed?sum(entries.map(e=>all.supplies.costs.get(e)??0)):null;
         const norms=num(monthTerms[row.id]);
-        const materials=norms==null?bought:norms*observed;
+        const manual=norms??num(settings.costs?.[row.id]?.materials);
+        const missingMaterial=normalized&&manual==null&&entries.some(e=>{const g=membership(e);return g?g!=='Не потребляет'&&!(poolCost.get(g)>0):!(all.supplies.costs.get(e)>0);});
+        const materials=!normalized?(norms==null?bought:norms*observed):manual!=null?manual*observed:
+          entries.reduce((total,e)=>{
+            const g=membership(e);
+            if(g==='Не потребляет')return total;
+            const cost=poolCost.get(g),units=poolUnits.get(g);
+            if(g&&!(cost>0&&units>0))return null;
+            return total==null?null:total+(g?cost/units:(all.supplies.costs.get(e)??0));
+          },0);
         const share=ratio(row.revenue,all.revenue);
         const variable=share==null?null:all.variable*share;
-        const overhead=share==null?null:all.overhead*share;
+        const overhead=normalized&&observed?sum(entries.map(assignedOverhead)):share==null?null:all.overhead*share;
         const margin=payout==null||materials==null||variable==null?null:row.revenue-payout-materials-variable;
         const profit=margin==null||overhead==null?null:margin-overhead;
         const duration=observed&&row.matchedDurations===observed?row.matchedMinutesSum/observed:row.manualMinutes??row.standardMinutes;
         const hours=duration>0&&observed>0?duration*observed/60:null;
         const limit=payout==null||overhead==null||variable==null?null:ratio(row.revenue-payout-overhead-variable,observed);
-        return {...row,entries,observed,payout,bought,materials,variable,overhead,margin,profit,
+        const costUnit=ratio(payout+materials+variable+overhead,observed);
+        const variableRate=ratio(variable,row.revenue);
+        const people=[...new Set(entries.map(e=>e.master))];
+        const variants=settings.pricePlans?.[month]?.variants??{};
+        const terms=(people.length===1?variants[JSON.stringify([row.id,people[0]])]:null)??variants[JSON.stringify([row.id,''])];
+        const unitCost=economics().unit({price:row.check??ratio(row.revenue,observed),
+          fixed:num(terms?.fixed)??ratio(payout,observed),rate:(num(terms?.rate)??0)/100,
+          material:num(terms?.material)??ratio(materials,observed),overhead:ratio(overhead,observed),otherRate:variableRate});
+        const minPrice=economics().target(unitCost,0).price;
+        return {...row,missingMaterial,costUnit:profit==null?null:costUnit,minPrice,entries,observed,payout,bought,materials,variable,overhead,margin,profit,
           profitRatio:ratio(profit,row.revenue),perSale:ratio(profit,observed),perHour:ratio(profit,hours),marginHour:ratio(margin,hours),
           limit,materialsPerSale:ratio(materials,observed),hours,duration,
           durationSource:duration==null?null:row.matchedDurations===observed&&observed>0?'визиты':row.manualMinutes!=null?'ручное уточнение':'норматив',
@@ -180,20 +286,33 @@
         normsDelta:sum(known.map(r=>r.materials-r.bought)),
         modelProfit:all.fullModelProfit, unpricedPayout, unpricedMaterials, unpricedCount:without.length};
     };
-    return {...all,index:idx,view,total,without,eligible};
+    const period={...all,index:idx,view,total,without,eligible,normalized,load,
+      calculationInput:()=>({input:{...all.input,payroll:undefined},payroll:all.payroll,summary:all.summary,
+        source,settings:{...settings,monthReviews:undefined}})};
+    if(normalized){
+      const computed=view();
+      period.fullModelProfit-=sum(computed.map(r=>(r.materials??r.bought??0)-(r.bought??0)));
+      period.preliminary=without.length>0||all.entries.some(e=>!membership(e)&&num(monthTerms[key(e)])==null&&num(settings.costs?.[key(e)]?.materials)==null)||load.totals.unknown>0||computed.some(r=>r.observed&&r.materials==null);
+    }
+    return period;
   }
 
   function scenario(period, rows, options={}) {
-    const originalSales=period.serviceRevenue;
+    const originalSales=period.normalized?period.revenue:period.serviceRevenue;
     const manager=period.payroll;
     const paidDays=manager.managerDaysInMonth;
     const shifts=num(options.shifts)??manager.managerShifts;
-    const managerRate=paidDays>0?manager.managerRevenuePercent/100/paidDays*shifts:0;
-    const baselineRate=paidDays>0?manager.managerRevenuePercent/100/paidDays*manager.managerShifts:0;
-    const serviceWeight=period.productRevenue>0?(ratio(period.serviceRevenue,period.summary.totalIncome)??0):1;
-    const taxRate=(ratio(period.taxes,period.revenue)??0)*serviceWeight;
-    const acquiringRate=(ratio(period.acquiring,period.revenue)??0)*serviceWeight;
-    const historicRate=taxRate+acquiringRate;
+    const scopeRevenue=period.normalized?period.load.revenue:period.revenue;
+    const historicManagerRate=period.normalized?ratio(manager.managerPercentPay,scopeRevenue)??0:
+      paidDays>0?manager.managerRevenuePercent/100/paidDays*manager.managerShifts:0;
+    const shiftRate=manager.managerShifts>0?historicManagerRate/manager.managerShifts:
+      paidDays>0?manager.managerRevenuePercent/100/paidDays:0;
+    const baselineRate=historicManagerRate;
+    const managerRate=historicManagerRate+(shifts-manager.managerShifts)*shiftRate;
+    const serviceWeight=!period.normalized&&period.productRevenue>0?(ratio(period.serviceRevenue,period.summary.totalIncome)??0):1;
+    const taxRate=(ratio(period.taxes,scopeRevenue)??0)*serviceWeight;
+    const acquiringRate=(ratio(period.acquiring,scopeRevenue)??0)*serviceWeight;
+    const historicRate=period.normalized?(ratio(period.load.totals.percentage,scopeRevenue)??0):taxRate+acquiringRate;
     const fixedExtra=(num(options.extra)??0)+(num(options.ad)??0);
     const shiftDelta=(shifts-manager.managerShifts)*manager.managerShiftRate;
     if (shifts<0||shifts>paidDays||fixedExtra<0) return null;
@@ -215,7 +334,7 @@
       const incremental=margin-baselineMargin;
       const activeOverhead=base.overhead;
       const scenarioExtras=rows.length===1?fixedExtra+shiftDelta+(originalSales-base.revenue)*(managerRate-baselineRate):0;
-      const calibration=baselineMargin-base.margin;
+      const calibration=period.normalized?0:baselineMargin-base.margin;
       const profit=margin-activeOverhead-scenarioExtras-calibration;
       const variablePerSale=price*(1-rate/100-managerRate-historicRate)-fixed-materials;
       const effectiveFixed=activeOverhead+scenarioExtras+calibration;
@@ -245,9 +364,12 @@
     // Each row has already recalculated its own percentage; account for all other services once.
     const extraManager=remainingManager;
     const profitDelta=marginDelta-extraManager-shiftDelta-fixedExtra;
-    const profit=period.summary.netProfit+profitDelta;
-    return {details,profit,profitDelta,salesDelta,revenue:period.summary.totalIncome+salesDelta,
-      profitRate:ratio(profit,period.summary.totalIncome+salesDelta),annual:profitDelta*12,
+    const profit=(period.normalized?period.fullModelProfit:period.summary.netProfit)+profitDelta;
+    const baseRevenue=period.normalized?period.load.revenue:period.summary.totalIncome;
+    const revenue=baseRevenue+salesDelta;
+    return {details,profit,profitDelta,salesDelta,revenue,
+      forecastLoad:period.normalized?ratio(period.load.plan+fixedExtra+shiftDelta,revenue):null,
+      profitRate:ratio(profit,revenue),annual:profitDelta*12,
       managerPercent:(originalSales+salesDelta)*managerRate,shiftDelta,fixedExtra,historyRate:historicRate,
       maxAd:Math.max(0,profitDelta+(num(options.ad)??0)),
       hoursDelta:details.every(r=>r.hours!=null&&r.base.hours!=null)?sum(details.map(r=>r.hours-r.base.hours)):null,
@@ -255,7 +377,7 @@
       variableDelta:sum(details.map(r=>r.variableCost-(r.base.revenue-r.baselineMargin)))+extraManager};
   }
 
-  const api={journalName,indexFor,paymentLinks,isMaterials,materialsByEntry,actualPeriod,analyze,scenario};
+  const api={monthLoad,journalName,indexFor,paymentLinks,isMaterials,materialsByEntry,actualPeriod,analyze,scenario};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
   else root.StudioDecomposition=api;
 })(globalThis);
