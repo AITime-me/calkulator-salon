@@ -113,6 +113,19 @@ const StudioEconomicsV2 = (() => {
     return {status:residual?'partial':'calculated',allocations,residual};
   }
 
-  return {unit,target,business,materialEstimate,distribute,recognizeCourse,offer,termsFor,allocationByGroup};
+  function cashBridge({cashRevenue,cashExpenses,journalRevenue,postedPayroll,accruedPayroll,
+      revenueAdjustment=0,expenseAdjustment=0}){
+    if(![cashRevenue,cashExpenses,journalRevenue,postedPayroll,accruedPayroll,revenueAdjustment,
+        expenseAdjustment].every(Number.isFinite))return {status:'unknown'};
+    const payrollDelta=accruedPayroll-postedPayroll;
+    const journalResult=journalRevenue-cashExpenses-payrollDelta;
+    const economicResult=journalResult+revenueAdjustment-expenseAdjustment;
+    const bridge={cashLessJournal:cashRevenue-journalRevenue,payrollDelta,
+      recognition:-revenueAdjustment,normalization:expenseAdjustment};
+    return {cashResult:cashRevenue-cashExpenses,journalResult,economicResult,bridge,
+      difference:cashRevenue-cashExpenses-economicResult-Object.values(bridge).reduce((a,b)=>a+b,0)};
+  }
+
+  return {unit,target,business,materialEstimate,distribute,recognizeCourse,offer,termsFor,allocationByGroup,cashBridge};
 })();
 if (typeof module !== 'undefined') module.exports = StudioEconomicsV2;

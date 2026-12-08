@@ -57,3 +57,10 @@ test('uncovered group remains residual, not assigned to filtered services',()=>{
  {id:'b',revenue:50,complete:false}]);
  assert.equal(result.residual,50);assert.equal(result.allocations[0].amount,50);
 });
+test('signed bridge reverses recognition and periodization without hidden calibration',()=>{
+ const {cashBridge}=require('../analytics/economics-v2');
+ const result=cashBridge({cashRevenue:99,cashExpenses:60,journalRevenue:100,accruedPayroll:35,postedPayroll:30,revenueAdjustment:10,expenseAdjustment:-2});
+ assert.equal(result.economicResult,47);
+ assert.equal(result.cashResult,39);
+ assert.equal(result.difference,0);
+});

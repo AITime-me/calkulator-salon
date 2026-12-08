@@ -46,6 +46,22 @@ function mountMonthReview(host,{period,read,save,format,periodic}){
     (!row.date?.startsWith(month)&&(classifications[row.id]??suggested(row))==='common')),
     month,data.terms??{},data.coverage??{});
   const plan=common-coverage.paid+coverage.attributable;
+  const recognitionDelta=period.entries.reduce((sum,row)=>{
+    const override=data.recognizedLines?.[row.id];
+    return sum+(override?override.amount-(row.serviceRevenue??0):0);
+  },0);
+  const bridge=StudioEconomicsV2.cashBridge({cashRevenue:period.summary.totalIncome,
+    cashExpenses:period.summary.totalWithRent,journalRevenue:revenue,postedPayroll:period.summary.fot,
+    accruedPayroll:period.payroll.total,revenueAdjustment:recognitionDelta,expenseAdjustment:plan-common});
+  const bridgePanel=make('details');bridgePanel.append(make('summary','Переход от реконструкции к кассе'));
+  if(bridge.bridge){
+    const parts=[['Результат модели с известными уточнениями',bridge.economicResult],
+      ['Кассовые поступления минус ведомость и товары',bridge.bridge.cashLessJournal],
+      ['Начисленный ФОТ минус проведённый',bridge.bridge.payrollDelta],
+      ['Обратная поправка признания',bridge.bridge.recognition],
+      ['Поправка расхода по периоду',bridge.bridge.normalization],['Денежный результат',bridge.cashResult]];
+    for(const [name,v] of parts)bridgePanel.append(make('p',name+': '+format(v)));
+  }
   const snapshot={month,version:2,createdAt:new Date().toISOString(),revenue,common,plan,load,totals,
     payrollDifference:period.postedDifference,cashDifference:period.revenueDifference,
     unresolvedZeroLines:period.without.length};
@@ -66,7 +82,7 @@ function mountMonthReview(host,{period,read,save,format,periodic}){
   const list=make('details');list.append(make('summary','Сохранённые ревизии: '+histories.length));
   histories.forEach((r,i)=>list.append(make('p','#'+(i+1)+' · '+r.createdAt+' · '+r.status+' · G '+format(r.common)+' · R '+format(r.revenue)+' · план '+format(r.plan))));
   const recognition=make('div');
-  host.replaceChildren(results,residual,detail,recognition,freeze,list);
+  host.replaceChildren(results,residual,bridgePanel,detail,recognition,freeze,list);
   mountRecognitionReview(recognition,{period,read,save,format});
 }
 
