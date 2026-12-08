@@ -17,6 +17,10 @@ function mountPricePlanner(host,{catalog,month,read,save,referenceLoad}) {
     return label(title,n);
   };
   const master=label('Исполнитель',document.createElement('input'));
+  const evidence=document.createElement('select');
+  [['unknown','Требует уточнения'],['estimated','Сценарная оценка'],['confirmed','Подтверждено']].forEach(([v,l])=>evidence.add(new Option(l,v)));
+  label('Статус условий',evidence);
+  const source=label('Источник условий',document.createElement('input'));
   const fields={
     reference:input('Референсный чек, ₽'),price:input('Цена предложения, ₽ за единицу'),
     fixed:input('Фикс мастера за единицу, ₽'),rate:input('Процент мастера'),
@@ -61,6 +65,7 @@ function mountPricePlanner(host,{catalog,month,read,save,referenceLoad}) {
     const values=saved??{price:ref,reference:ref,units:1,visits:1,goal:5,step:1,
       overhead:ref!=null&&referenceLoad!=null?ref*referenceLoad:null};
     for(const [k,n] of Object.entries(fields))n.value=values[k]??'';
+    evidence.value=values.status??'estimated';source.value=values.source??'';
     basis.value=values.payBasis??'paid';
     apply.checked=values.applyToRegular===true;
     calculate();
@@ -76,6 +81,8 @@ function mountPricePlanner(host,{catalog,month,read,save,referenceLoad}) {
     event.preventDefault();
     const latest=read().pricePlans?.[month]??settings;
     const values=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,num(v)]));
+    if(evidence.value==='confirmed'&&!source.value.trim()){output.textContent='Укажите источник подтверждённых условий.';return;}
+    values.status=evidence.value;values.source=source.value.trim();values.savedAt=new Date().toISOString();
     values.payBasis=basis.value;
     values.applyToRegular=apply.checked;
     save('pricePlans',{[month]:{...latest,version:1,variants:{...latest.variants,[key()]:values}}});

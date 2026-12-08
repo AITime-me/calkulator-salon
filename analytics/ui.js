@@ -423,8 +423,8 @@
         if(active)slot.querySelector('[name="target"]').replaceWith(target);
         if(active)target.focus({preventScroll:true});
       }
-      panel.innerHTML='<section class="sa-block"><h3>Итог по студии</h3>'+
-        metrics([['Прогноз прибыли студии',cash(result.profit)],['Изменение прибыли студии',classValue(result.profitDelta)],
+      panel.innerHTML='<section class="sa-block"><h3>Итог по студии</h3><p>Историческая модель выбранных строк. Для сравнения планов на одной базе используйте «Новый прайс».</p>'+
+        metrics([['Модель от исторического результата',cash(result.profit)],['Изменение прибыли студии',classValue(result.profitDelta)],
           ['Прогноз рентабельности',percent(result.profitRate)],['Эффект за год при тех же условиях',signed(result.annual)]])+
         '<p>Выручка выбранных услуг: '+cash(result.oldSales)+' → '+cash(result.newSales)+
         ' · изменение переменных затрат: '+signed(result.variableDelta)+' · изменение рабочего времени: '+number(result.hoursDelta)+' ч.</p>'+
@@ -456,7 +456,7 @@
         lines([['Процедуры',number(row.qty)],['Выручка',cash(row.revenue)],['Мастерам',cash(row.payout)],['Материалы',cash(row.materialCost)],
           ['Остальные переменные расходы',cash(row.other)],['Распределённые общие расходы',cash(row.base.overhead)],
           ['Дополнительная реклама',row.assignedAd==null?'В общем итоге':cash(row.assignedAd)],
-          ['Сверка и прочие поправки',signed(row.effectiveFixed-row.base.overhead-(row.assignedAd??0))]])+'</section>';
+          ['Разница исходного вклада и ведомости',signed(row.calibration)],['Изменение смен и других расходов',signed(row.effectiveFixed-row.base.overhead-row.calibration-(row.assignedAd??0))]])+'</section>';
     }
 
     function volumeChart(row) {
