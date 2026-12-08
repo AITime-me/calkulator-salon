@@ -3,6 +3,20 @@ function mountMonthReview(host,{period,read,save,format,periodic}){
   const month=period.month;
   const data=read();
   const histories=data.monthReviews?.[month]??[];
+  const latest=histories.at(-1);
+  if(latest?.locked){
+    const result=makeClosedReview(latest,format);
+    const reopen=document.createElement('button');reopen.type='button';reopen.className='sa-button';
+    reopen.textContent='Открыть новую ревизию';
+    reopen.onclick=()=>{
+      const versions=read().monthReviews?.[month]??[];
+      if(!versions.at(-1)?.locked)return;
+      save('monthReviews',{[month]:[...versions,{...versions.at(-1),createdAt:new Date().toISOString(),
+        locked:false,status:'переоткрыто'}]});
+      mountMonthReview(host,{period,read,save,format,periodic});
+    };
+    host.replaceChildren(result,reopen);return;
+  }
   const categories=['common','material','percentage','goods','otherProject','oneOff','unknown'];
   const labels=['Общие','Специфические материалы','Процентные','Товары','Другой проект','Разовые','Не определено'];
   const expenses=period.rows.filter(r=>r.type==='expense'&&r.category!=='Фонд оплаты труда');
@@ -79,10 +93,20 @@ function mountMonthReview(host,{period,read,save,format,periodic}){
     save('monthReviews',{[month]:[...latest,{...snapshot,status}]});
     mountMonthReview(host,{period,read,save,format,periodic});
   };
+  const lock=make('button','Зафиксировать и закрыть расчёт');lock.className='sa-button';lock.type='button';
+  lock.onclick=()=>{
+    const versions=read().monthReviews?.[month]??[];
+    if(versions.at(-1)?.locked)return;
+    const frozen={...snapshot,locked:true,status,bridge,settings:{terms:data.terms??{},coverage:data.coverage??{},
+      variants:data.pricePlans?.[month]??{},materialMembership:data.materialMembership??{},
+      assignments:data.materialAssignments??{},recognizedLines:data.recognizedLines??{},classes:classifications}};
+    save('monthReviews',{[month]:[...versions,frozen]});
+    mountMonthReview(host,{period,read,save,format,periodic});
+  };
   const list=make('details');list.append(make('summary','Сохранённые ревизии: '+histories.length));
   histories.forEach((r,i)=>list.append(make('p','#'+(i+1)+' · '+r.createdAt+' · '+r.status+' · G '+format(r.common)+' · R '+format(r.revenue)+' · план '+format(r.plan))));
   const recognition=make('div');
-  host.replaceChildren(results,residual,bridgePanel,detail,recognition,freeze,list);
+  host.replaceChildren(results,residual,bridgePanel,detail,recognition,freeze,lock,list);
   mountRecognitionReview(recognition,{period,read,save,format});
 }
 
@@ -178,4 +202,14 @@ function mountRecognitionReview(host,{period,read,save,format}){
   output.textContent='Ведомость с подтверждёнными уточнениями: '+format(recognized)+' · без суммы: '+unknown+
     '. Положительные записи без связи с договором остаются суммами ведомости, не доказанной выручкой оказания. Денежные операции не изменяются.';
   host.replaceChildren(output,details);
+}
+
+
+function makeClosedReview(snapshot,format){
+  const el=document.createElement('p');
+  el.textContent='Зафиксировано '+snapshot.createdAt+' · '+snapshot.status+
+    '. Выручка: '+format(snapshot.revenue)+' · общий пул: '+format(snapshot.common)+
+    ' · нормализованный пул: '+format(snapshot.plan)+' · ФОТ, разница: '+format(snapshot.payrollDifference)+
+    '. Это сохранённая ревизия, текущие настройки её не пересчитывают.';
+  return el;
 }
