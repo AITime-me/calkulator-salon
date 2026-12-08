@@ -68,7 +68,7 @@
         '<li><span>' + escape(label) + '</span><div class="sa-bar" aria-hidden="true"><i class="' + (value < 0 ? 'sa-negative' : '') +
         '" style="width:' + (100 * Math.abs(value ?? 0) / max) + '%"></i></div><b>' + format(value) + '</b></li>').join('') + '</ul></figure>';
     }
-    const rankLabels={profit:'За период',perSale:'С процедуры',perHour:'На час'};
+    const rankLabels={profit:'За период',perSale:'С процедуры',profitRatio:'Рентабельность',margin:'Маржинальный доход',perHour:'На час'};
     const signed=value=>value==null?'—':(value>0?'+':'')+cash(value);
     const color=value=>value>0?'sa-positive':value<0?'sa-negative-text':'';
     const trend=(now,before,rate=false)=>now==null||before==null?'—':
@@ -236,7 +236,7 @@
         field('Мастер','<select data-field="master">'+option('','Все мастера',state.master)+masters.map(([id,name])=>option(id,name,state.master)).join('')+'</select>')+
         field('Категория','<select data-field="category">'+option('','Все категории',state.category)+categories.map(x=>option(x,x,state.category)).join('')+'</select></div></div>')+
         summaryCards(p,previous)+(state.master||state.category?'<p class="sa-muted">Сводка относится ко всей студии. Фильтр применён к услугам ниже.</p>':'')+
-        loadCard(p)+'<details class="sa-note"><summary>Проверка месяца и ревизии</summary><div id="sa-month-review"></div></details>'+moneyMap(p)+bars('Расчётная прибыль после распределения всех затрат',rows,state.rank,signed,'profit')+
+        loadCard(p)+'<details class="sa-note"><summary>Проверка месяца и ревизии</summary><div id="sa-month-review"></div></details><details class="sa-note" id="sa-material-history"><summary>Материалы · история по группам</summary><div></div></details>'+moneyMap(p)+bars('Расчётная прибыль после распределения всех затрат',rows,state.rank,state.rank==='profitRatio'?percent:signed,'profit')+
         bars('Предельная стоимость материалов на процедуру',rows,'limit',signed,'materials')+
         '<div class="sa-charts">'+bars('Завершённые визиты',rows,'count',number)+bars('Занятое время, часов',rows,'hours',number)+
         bars('Расчётная прибыль на час',rows,'perHour',signed)+'</div>'+growth(rows,p)+
@@ -664,6 +664,11 @@
       renderUnit(months);
       const review=unit.querySelector('#sa-month-review');
       if(review)mountMonthReview(review,{period:monthData(),read:stored,save:store,format:cash,periodic:model.periodicExpenses});
+      const history=unit.querySelector('#sa-material-history');
+      if(history)history.ontoggle=()=>{
+        const body=history.querySelector('div');
+        if(history.open&&!body.children.length)mountMaterialReview(body,{period:monthData(),read:stored,save:store,format:cash});
+      };
       renderExpenses(months);
       if(state.month)renderScenario(months);
     }

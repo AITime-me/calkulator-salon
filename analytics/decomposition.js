@@ -163,7 +163,7 @@
         const hours=duration>0&&observed>0?duration*observed/60:null;
         const limit=payout==null||overhead==null||variable==null?null:ratio(row.revenue-payout-overhead-variable,observed);
         return {...row,entries,observed,payout,bought,materials,variable,overhead,margin,profit,
-          perSale:ratio(profit,observed),perHour:ratio(profit,hours),marginHour:ratio(margin,hours),
+          profitRatio:ratio(profit,row.revenue),perSale:ratio(profit,observed),perHour:ratio(profit,hours),marginHour:ratio(margin,hours),
           limit,materialsPerSale:ratio(materials,observed),hours,duration,
           durationSource:duration==null?null:row.matchedDurations===observed&&observed>0?'визиты':row.manualMinutes!=null?'ручное уточнение':'норматив',
           injection:/инъек|липолит|биоревитал|филлер|релатокс|киара/u.test(normalize(row.name))&&
