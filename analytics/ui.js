@@ -381,12 +381,18 @@
             (forms.size>1?'<button class="sa-button sa-subtle" type="button" data-remove-scenario="'+escape(id)+'">Убрать из сценария</button>':'')+
             '</fieldset>';
         }).join('')+
-        '<div id="sa-scenario-total" aria-live="polite"></div><details class="sa-note"><summary>Новый прайс · услуга, курс или комплекс</summary><div data-price-planner></div></details></section>';
+        '<div id="sa-scenario-total" aria-live="polite"></div><details class="sa-note"><summary>Новый прайс · услуга, курс или комплекс</summary><div data-business-comparison></div><div data-price-planner></div></details></section>';
       for(const group of modelPanel.querySelectorAll('[data-model-id]')) {
         payControls(group,forms.get(group.dataset.modelId));
       }
-      mountPricePlanner(modelPanel.querySelector('[data-price-planner]'),{catalog:[...p.index.ids.values()],
-        month:state.month,read:stored,save:store,referenceLoad:core.ratio(p.overhead,p.revenue)});
+      const catalog=[...p.index.ids.values()].filter(row=>!row.id.startsWith('directory:')||
+        !source.services.some(service=>core.normalize(service.name)===core.normalize(row.name)));
+      mountBusinessComparison(modelPanel.querySelector('[data-business-comparison]'),stored().comparison,state.month);
+      const planner={catalog,
+        month:state.month,read:stored,save:store,referenceLoad:core.ratio(p.overhead,p.revenue)};
+      mountPricePlanner(modelPanel.querySelector('[data-price-planner]'),planner);
+      const offerPanel=document.getElementById('sa-offer-planner');
+      if(offerPanel)mountPricePlanner(offerPanel,planner);
       updateScenario(p,data);
     }
 
