@@ -139,7 +139,9 @@ const StudioEconomicsV2 = (() => {
       }
       before.push({id:row.id,quantity:1,price:row.serviceRevenue,fixed:row.masterPayout,rate:0,
         otherRate:plan.other/100,material:plan.material});
-      after.push({id:row.id,quantity:1,price:plan.price,fixed:plan.fixed,rate:plan.rate/100,
+      const listPay=plan.payBasis==='list';
+      if(listPay&&!known(plan.reference)){before.pop();excluded.push(row.id);continue;}
+      after.push({id:row.id,quantity:1,price:plan.price,fixed:listPay?plan.fixed+plan.reference*plan.rate/100:plan.fixed,rate:listPay?0:plan.rate/100,
         otherRate:plan.other/100,material:plan.material});
     }
     return {before,after,included:before.length,excluded:excluded.length,unresolved:excluded,common};

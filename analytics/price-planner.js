@@ -24,6 +24,9 @@ function mountPricePlanner(host,{catalog,month,read,save,referenceLoad}) {
     overhead:input('Общие расходы, ₽ за визит'),units:input('Единиц в предложении'),
     visits:input('Визитов'),goal:input('Целевая рентабельность, %'),step:input('Шаг цены, ₽')
   };
+  const basis=document.createElement('select');
+  basis.add(new Option('От цены предложения','paid'));basis.add(new Option('От полного прайса','list'));
+  label('База процента мастера',basis);
   const apply=document.createElement('input');apply.type='checkbox';label('Использовать для явно разовых продаж',apply);
   const button=document.createElement('button');button.className='sa-button';
   button.textContent='Сохранить вариант в сценарии';form.append(button);
@@ -33,16 +36,23 @@ function mountPricePlanner(host,{catalog,month,read,save,referenceLoad}) {
   const money=x=>x==null?'—':x.toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽';
   function calculate(){
     const d=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,num(v)]));
+    const listPay=basis.value==='list';
+    const fixed=listPay?(d.fixed!=null&&d.reference!=null&&d.rate!=null?d.fixed+d.reference*d.rate/100:null):d.fixed;
     const result=E.offer({price:d.price==null||d.units==null?null:d.price*d.units,
-      units:d.units,visits:d.visits,fixedPerUnit:d.fixed,rate:d.rate==null?null:d.rate/100,
+      units:d.units,visits:d.visits,fixedPerUnit:fixed,rate:listPay?0:d.rate==null?null:d.rate/100,
       otherRate:d.other==null?null:d.other/100,materialPerUnit:d.material,
       fixedPerVisit:0,materialPerVisit:0,overheadPerUnit:0,overheadPerVisit:d.overhead});
     if(result.status!=='calculated'){output.textContent='Расчёт неполный. Если статья точно отсутствует, укажите 0.';return;}
     const target=d.goal==null?null:E.target(result,d.goal/100,d.step);
+    const listTotal=d.reference==null?null:d.reference*d.units;
+    const discount=listTotal!=null&&target?.price!=null?listTotal-target.price:null;
+    const materialLimit=d.goal==null?null:(result.price*(result.retained-d.goal/100)-fixed*d.units-result.overhead)/d.units;
     output.textContent='Цена предложения: '+money(result.price)+' · Себестоимость: '+money(result.fullCost)+
       ' · Прибыль: '+money(result.profit)+' · Рентабельность: '+
       (result.margin==null?'—':(100*result.margin).toFixed(2)+'%')+
-      ' · Чек для цели: '+(target?.status==='unreachable'?'недостижим':money(target?.price));
+      ' · Чек для цели: '+(target?.status==='unreachable'?'недостижим':money(target?.price))+
+      ' · Предел материалов за единицу: '+money(materialLimit)+
+      (discount==null?'':discount<0?' · Запаса для скидки нет':' · Допустимая скидка на предложение: '+money(discount));
   }
   function load(){
     const row=active.find(r=>r.id===selector.value);
@@ -51,6 +61,7 @@ function mountPricePlanner(host,{catalog,month,read,save,referenceLoad}) {
     const values=saved??{price:ref,reference:ref,units:1,visits:1,goal:5,step:1,
       overhead:ref!=null&&referenceLoad!=null?ref*referenceLoad:null};
     for(const [k,n] of Object.entries(fields))n.value=values[k]??'';
+    basis.value=values.payBasis??'paid';
     apply.checked=values.applyToRegular===true;
     calculate();
   }
@@ -65,6 +76,7 @@ function mountPricePlanner(host,{catalog,month,read,save,referenceLoad}) {
     event.preventDefault();
     const latest=read().pricePlans?.[month]??settings;
     const values=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,num(v)]));
+    values.payBasis=basis.value;
     values.applyToRegular=apply.checked;
     save('pricePlans',{[month]:{...latest,version:1,variants:{...latest.variants,[key()]:values}}});
     calculate();output.append(' · Вариант сохранён.');
