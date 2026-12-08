@@ -154,6 +154,7 @@ http.createServer(async (req, res) => {
       '/analytics/core.js': ['/app/analytics/core.js','application/javascript'],
       '/analytics/profit.js': ['/app/analytics/profit.js','application/javascript'],
       '/analytics/decomposition.js': ['/app/analytics/decomposition.js','application/javascript'],
+      '/analytics/economics-v2.js': ['/app/analytics/economics-v2.js','application/javascript'],
       '/analytics/ui.js': ['/app/analytics/ui.js','application/javascript'],
       '/analytics/styles.css': ['/app/analytics/styles.css','text/css'],
       '/analytics/excel.min.js': [require.resolve('exceljs/dist/exceljs.min.js'),'application/javascript']

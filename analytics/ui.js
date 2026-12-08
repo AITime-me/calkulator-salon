@@ -407,14 +407,21 @@
 
     function modelEconomics(row,result) {
       const lines=(items)=>'<dl class="sa-bridge">'+items.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+value+'</dd></div>').join('')+'</dl>';
-      const common=core.ratio(row.base.overhead,row.qty);
+      const common=core.ratio(row.base.overhead,row.base.observed);
+      const priced=StudioEconomicsV2.unit({price:row.price, fixed:row.fixedPay, rate:row.payRate,
+        material:row.materials, overhead:common, otherRate:row.otherRate});
+      const targetPrices=[0,5,6,7,8,9,10,15,20].map(pct=>{
+        const result=StudioEconomicsV2.target(priced,pct/100);
+        return [pct+'%',result.status==='unreachable'?'Недостижимо':cash(result.price)];
+      });
       return '<section class="sa-block"><h3>Экономика одной процедуры</h3>'+
         metrics([['Остаётся с каждой дополнительной продажи',classValue(row.variablePerSale)],
-          ['Расчётная прибыль с процедуры',classValue(row.unit)],['Расчётная прибыль на час',signed(row.hour)]])+
+          ['Расчётная прибыль с процедуры',classValue(priced.profit)],['Расчётная прибыль на час',signed(row.hour)]])+
         lines([['Сценарная цена',cash(row.price)],['Мастер',cash(row.payPerSale)+' · '+percent(core.ratio(row.payPerSale,row.price))],
           ['Материалы',cash(row.materials)],['Переменная оплата менеджера',cash(row.managerPerSale)],
           ['Налоги · историческая доля',cash(row.taxPerSale)],['Эквайринг · историческая доля',cash(row.acquiringPerSale)],
-          ['Общие расходы на процедуру',cash(common)]])+
+          ['Общие расходы на процедуру · база выбранного месяца',cash(common)]])+
+        '<details class="sa-note"><summary>Минимальный чек для заданной рентабельности</summary>'+lines(targetPrices)+'</details>'+
         '</section><section class="sa-block"><h3>Экономика за месяц</h3>'+
         metrics([['Расчётная прибыль услуги',classValue(row.profit)],['Изменение относительно факта',classValue(row.profit-row.base.profit)],
           ['Прогноз прибыли всей студии',cash(result.profit)]])+

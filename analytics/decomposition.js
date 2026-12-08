@@ -228,7 +228,7 @@
       const same=qFor(base.profit);
       const materialLimit=qty>0?price*(1-rate/100-managerRate-historicRate)-fixed-effectiveFixed/qty:null;
       details.push({base,price,revenue,qty,payout,other,materials,materialCost:materials*qty,margin,profit,incremental,baselineMargin,
-        fixedPay:fixed,percentPay,payPerSale,managerPerSale:price*managerRate,taxPerSale:price*taxRate,
+        payRate:rate/100, otherRate:managerRate+historicRate, fixedPay:fixed,percentPay,payPerSale,managerPerSale:price*managerRate,taxPerSale:price*taxRate,
         acquiringPerSale:price*acquiringRate,effectiveFixed,calibration,
         assignedAd:rows.length===1?(num(options.ad)??0):null,
         maxAd:Math.max(0,incremental-(rows.length===1?scenarioExtras-(num(options.ad)??0):0)),
