@@ -209,15 +209,13 @@
     }
 
     function loadCard(p) {
-      const commonMaterials=p.supplies.pools.filter(x=>x.label==='Общие расходники').reduce((n,x)=>n+x.amount,0);
-      const serviceShare=p.productRevenue>0?core.ratio(p.serviceRevenue,p.summary.totalIncome):1;
-      const common=p.overhead+commonMaterials*(serviceShare??0);
-      const periods=model.periodicExpenses(p.input.operations,p.month,stored().terms||{},stored().coverage||{});
-      const plan=common+(periods.attributable-periods.paid)*(serviceShare??0);
-      return '<details class="sa-note"><summary>Общая расходная нагрузка · '+percent(core.ratio(common,p.revenue))+'</summary>'+
-        metrics([['Общий пул услуг',cash(common)],['Выручка ведомости',cash(p.revenue)],
-          ['После распределения известных периодических оплат',cash(plan)],['Коэффициент после распределения',percent(core.ratio(plan,p.revenue))]])+
-        '<p>Реконструкция, не кассовый итог. Общие расходники выделены из закупок: '+cash(commonMaterials)+
+      const saved=stored();
+      const closed=saved.monthReviews?.[p.month]?.at(-1);
+      const {common,plan,revenue,totals}=closed?.locked?closed:monthLoad(p,saved,model.periodicExpenses);
+      return '<details class="sa-note"><summary>Общая расходная нагрузка · '+percent(core.ratio(common,revenue))+'</summary>'+
+        metrics([['Общий пул студии',cash(common)],['Ведомость услуг и товары',cash(revenue)],
+          ['После распределения известных периодических оплат',cash(plan)],['Нормализованный коэффициент',percent(core.ratio(plan,revenue))]])+
+        '<p>Реконструкция, не касса. Не классифицировано: '+cash(totals.unknown)+
         '. Разница начисленного и проведённого ФОТ: '+signed(p.postedDifference)+
         '. Касса услуг минус ведомость: '+signed(p.revenueDifference)+'.</p></details>';
     }
@@ -395,7 +393,7 @@
       if(prepared.included||!comparison[state.month])comparison[state.month]=prepared;
       mountBusinessComparison(modelPanel.querySelector('[data-business-comparison]'),comparison,state.month);
       const planner={catalog,
-        month:state.month,read:stored,save:store,referenceLoad:core.ratio(p.overhead,p.revenue)};
+        month:state.month,read:stored,save:store,referenceLoad:(()=>{const base=monthLoad(p,saved,model.periodicExpenses);return core.ratio(base.plan,base.revenue);})()};
       mountPricePlanner(modelPanel.querySelector('[data-price-planner]'),planner);
       const offerPanel=document.getElementById('sa-offer-planner');
       if(offerPanel)mountPricePlanner(offerPanel,planner);

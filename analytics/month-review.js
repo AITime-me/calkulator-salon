@@ -1,3 +1,37 @@
+function monthLoad(period,data,periodic){
+  const categories=['common','material','percentage','goods','otherProject','oneOff','unknown'];
+  const labels=['Общие','Специфические материалы','Процентные','Товары','Другой проект','Разовые','Не определено'];
+  const expenses=period.rows.filter(r=>r.type==='expense'&&r.category!=='Фонд оплаты труда');
+  const classifications=data.expenseClasses??{};
+  const mappings=data.recurringClasses??{};
+  const suggested=row=>{
+
+    if(/налог|эквайринг/i.test(row.category))return 'percentage';
+    if(row.category==='Косметика')return 'goods';
+    if(/материал/i.test(row.category)){
+      if(/для |игл/i.test(row.description??''))return 'material';
+      return 'unknown';
+    }
+    if(/коммуналка|еда и вода|интернет|реклама|сервисы/i.test(row.category))return 'common';
+    return 'unknown';
+  };
+  const classify=row=>{
+    const id=JSON.stringify([row.category,row.description??'']);
+    const template=mappings[id];
+    const material=data.materialAssignments?.[row.id];
+    const shared=material==='Общие расходники'?'common':material?'material':null;
+    return classifications[row.id]??shared??(template&&row.date>=template.from?template.kind:null)??suggested(row);
+  };
+  const totals=Object.fromEntries(categories.map(k=>[k,0]));
+  for(const row of expenses)totals[classify(row)]+=row.amount;
+  const common=totals.common+period.payroll.managerShiftPay+period.payroll.cleaningTotal;
+  const revenue=period.revenue+period.productRevenue;
+  const coverage=periodic(period.input.operations.filter(row=>row.type==='expense'&&classify(row)==='common'),
+    period.month,data.terms??{},data.coverage??{});
+  const plan=common-coverage.paid+coverage.attributable;
+  return {common,revenue,load:revenue>0?common/revenue:null,plan,totals,categories,labels,expenses,classify,classifications};
+}
+
 // Review of a month never edits ledger rows. Only overlay settings and revisions are saved.
 function mountMonthReview(host,{period,read,save,format,periodic}){
   const month=period.month;
@@ -17,49 +51,26 @@ function mountMonthReview(host,{period,read,save,format,periodic}){
     };
     host.replaceChildren(result,reopen);return;
   }
-  const categories=['common','material','percentage','goods','otherProject','oneOff','unknown'];
-  const labels=['Общие','Специфические материалы','Процентные','Товары','Другой проект','Разовые','Не определено'];
-  const expenses=period.rows.filter(r=>r.type==='expense'&&r.category!=='Фонд оплаты труда');
-  const classifications=data.expenseClasses??{};
-  const mappings=data.recurringClasses??{};
-  const suggested=row=>{
-    const pool=period.supplies.pools;
-    if(/налог|эквайринг/i.test(row.category))return 'percentage';
-    if(row.category==='Косметика')return 'goods';
-    if(/материал/i.test(row.category)){
-      if(/для |игл/i.test(row.description??''))return 'material';
-      return pool.length?'unknown':'material';
-    }
-    if(/коммуналка|еда и вода|интернет|реклама|сервисы/i.test(row.category))return 'common';
-    return 'unknown';
-  };
+  const {common,revenue,load,plan,totals,categories,labels,expenses,classify,classifications}=monthLoad(period,data,periodic);
   const make=(tag,text)=>{const el=document.createElement(tag);if(text!=null)el.textContent=text;return el;};
-  const fixed=period.payroll.managerShiftPay+period.payroll.cleaningTotal;
-  const totals=Object.fromEntries(categories.map(k=>[k,0]));
   const table=make('table'),body=make('tbody');
   for(const row of expenses){
     const templateKey=JSON.stringify([row.category,row.description??'']);
-    const chosen=classifications[row.id]??mappings[templateKey]??suggested(row);
-    totals[chosen]+=row.amount;
+    const chosen=classify(row);
     const tr=make('tr');
     tr.append(make('td',row.description||row.category),make('td',format(row.amount)));
     const select=make('select');
     categories.forEach((key,i)=>select.add(new Option(labels[i],key,false,key===chosen)));
     const cell=make('td');cell.append(select);tr.append(cell);body.append(tr);
+    const template=make('button','Запомнить для следующих оплат');template.type='button';
+    template.onclick=()=>{save('recurringClasses',{[templateKey]:{from:row.date,kind:select.value}});template.textContent='Шаблон сохранён';};
+    cell.append(template);
     select.onchange=()=>{
       save('expenseClasses',{[row.id]:select.value});
       mountMonthReview(host,{period,read,save,format,periodic});
     };
   }
   table.append(body);
-  const common=totals.common+fixed;
-  const revenue=period.revenue+period.productRevenue;
-  const load=revenue>0?common/revenue:null;
-  const commonIds=new Set(expenses.filter(row=>(classifications[row.id]??mappings[JSON.stringify([row.category,row.description??''])]??suggested(row))==='common').map(r=>r.id));
-  const coverage=periodic(period.input.operations.filter(row=>commonIds.has(row.id)||
-    (!row.date?.startsWith(month)&&(classifications[row.id]??suggested(row))==='common')),
-    month,data.terms??{},data.coverage??{});
-  const plan=common-coverage.paid+coverage.attributable;
   const recognitionDelta=period.entries.reduce((sum,row)=>{
     const override=data.recognizedLines?.[row.id];
     return sum+(override?override.amount-(row.serviceRevenue??0):0);
