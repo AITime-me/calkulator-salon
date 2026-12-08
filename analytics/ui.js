@@ -93,12 +93,12 @@
     }
 
     function moneyMap(p) {
-      const s=p.summary;
+      const s=p.summary,supplies=p.cashSupplies??p.supplies;
       const pieces=[
         ['masters','Выплаты мастерам',p.payroll.mastersTotal],
         ['payroll','Остальные выплаты',s.fot-p.payroll.mastersTotal],
-        ['materials','Материалы',p.supplies.paid],
-        ['other','Другие расходы',s.totalWithRent-s.fot-p.supplies.paid],
+        ['materials','Материалы',supplies.paid],
+        ['other','Другие расходы',s.totalWithRent-s.fot-supplies.paid],
         ['result','Прибыль',s.netProfit],
       ];
       const max=Math.max(1,core.sum(pieces.map(([, ,v])=>Math.max(0,v))));
@@ -113,7 +113,7 @@
           payroll:()=>[['Зафиксировано / учтено',s.fot],['Начисления мастерам',p.payroll.mastersTotal],
             ['Смены менеджера · текущий пересчёт',p.payroll.managerShiftPay],['Процент менеджера · текущий пересчёт',p.payroll.managerPercentPay],
             ['Уборка · текущий пересчёт',p.payroll.cleaningTotal],['Разница пересчёта с учтённым',p.postedDifference]],
-          materials:()=>p.supplies.pools.map(row=>[row.label+(row.count?' · '+row.count+' записей':''),row.amount]),
+          materials:()=>supplies.pools.map(row=>[row.label+(row.count?' · '+row.count+' записей':''),row.amount]),
           other:()=>Object.entries(p.rows.filter(o=>o.type==='expense'&&!D.isMaterials(o.category)&&core.normalize(o.category)!=='фонд оплаты труда')
             .reduce((acc,row)=>({...acc,[row.category]:(acc[row.category]??0)+(core.num(row.amount)??0)}),{})),
           result:()=>[['Поступления',s.totalIncome],['Учтённые расходы',s.totalWithRent],['Управленческая прибыль',s.netProfit]],

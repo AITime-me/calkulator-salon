@@ -43,12 +43,12 @@ function mountMonthReview(host,{period,read,save,format,periodic}){
     };
   }
   table.append(body);
-  const recognitionDelta=period.entries.reduce((sum,row)=>{
+  const recognitionDelta=(period.rawEntries??period.entries).reduce((sum,row)=>{
     const override=data.recognizedLines?.[row.id];
     return sum+(override?override.amount-(row.serviceRevenue??0):0);
   },0);
   const bridge=StudioEconomicsV2.cashBridge({cashRevenue:period.summary.totalIncome,
-    cashExpenses:period.summary.totalWithRent,journalRevenue:revenue,postedPayroll:period.summary.fot,
+    cashExpenses:period.summary.totalWithRent,journalRevenue:(period.journalRevenue??period.revenue)+period.productRevenue,postedPayroll:period.summary.fot,
     accruedPayroll:period.payroll.total,revenueAdjustment:recognitionDelta,expenseAdjustment:plan-common});
   const bridgePanel=make('details');bridgePanel.append(make('summary','Почему результат отличается от денежного остатка'));
   if(bridge.bridge){

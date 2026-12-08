@@ -179,6 +179,7 @@ function monthLoad(period,data,periodic){
     const idx=indexFor(source,all.input,settings);
     let load;
     if(normalized){
+      all.rawEntries=all.entries;all.journalRevenue=all.revenue;all.cashSupplies=all.supplies;
       all.entries=all.entries.map(row=>settings.recognizedLines?.[row.id]?.amount!=null?
         {...row,serviceRevenue:settings.recognizedLines[row.id].amount}:row);
       all.revenue=sum(all.entries.map(row=>num(row.serviceRevenue)??0));
