@@ -236,7 +236,7 @@
         field('Мастер','<select data-field="master">'+option('','Все мастера',state.master)+masters.map(([id,name])=>option(id,name,state.master)).join('')+'</select>')+
         field('Категория','<select data-field="category">'+option('','Все категории',state.category)+categories.map(x=>option(x,x,state.category)).join('')+'</select></div></div>')+
         summaryCards(p,previous)+(state.master||state.category?'<p class="sa-muted">Сводка относится ко всей студии. Фильтр применён к услугам ниже.</p>':'')+
-        loadCard(p)+moneyMap(p)+bars('Расчётная прибыль после распределения всех затрат',rows,state.rank,signed,'profit')+
+        loadCard(p)+'<details class="sa-note"><summary>Проверка месяца и ревизии</summary><div id="sa-month-review"></div></details>'+moneyMap(p)+bars('Расчётная прибыль после распределения всех затрат',rows,state.rank,signed,'profit')+
         bars('Предельная стоимость материалов на процедуру',rows,'limit',signed,'materials')+
         '<div class="sa-charts">'+bars('Завершённые визиты',rows,'count',number)+bars('Занятое время, часов',rows,'hours',number)+
         bars('Расчётная прибыль на час',rows,'perHour',signed)+'</div>'+growth(rows,p)+
@@ -662,6 +662,8 @@
       if (!state.month) state.month=months.filter(month=>month<today().slice(0,7)).at(-1)??months.at(-1)??'';
       if (!state.expenseMonth) state.expenseMonth=state.month;
       renderUnit(months);
+      const review=unit.querySelector('#sa-month-review');
+      if(review)mountMonthReview(review,{period:monthData(),read:stored,save:store,format:cash,periodic:model.periodicExpenses});
       renderExpenses(months);
       if(state.month)renderScenario(months);
     }
