@@ -18,6 +18,7 @@ try{
    if(localStorage.getItem('salon-budget-operations'))return;
    for(const [key,rows] of Object.entries({
      operations:[{date:'2026-11-05',id:'demo1',type:'income',category:'Услуги',amount:2200},{date:'2026-11-05',id:'demo2',type:'expense',category:'Интернет и связь',amount:300}],
+     'studio-analysis':{materialMembership:{'[\"Мастер\",\"Демо-массаж\"]':'Не потребляет'}},
      procedures:[{id:'test',name:'Демо-массаж',group:'Тест',isActive:true}],
      'payroll-service-entries':[{date:'2026-11-05',id:'e',serviceRevenue:2200,masterPayout:900,master:'Мастер',procedure:'Демо-массаж'}]
    }))localStorage.setItem('salon-budget-'+key,JSON.stringify(rows));
@@ -33,14 +34,14 @@ try{
  const values=()=>table.locator('tbody tr').filter({hasText:'Демо-массаж'}).first().locator('td').allTextContents();
  const num=s=>Number(s.replace(/[^0-9,.-]/g,'').replace(',','.'));
  const first=await values();assert.equal(num(first[2]),1200);
- await unit.getByText('Проверка данных',{exact:true}).click();
- await unit.getByText(/Классификация расходных операций/).click();
- await unit.locator('#sa-month-review table select').first().selectOption('oneOff');
+ await unit.getByText('Настройки месяца',{exact:true}).click();
+ await unit.getByText(/Назначение расходов/).click();
+ await unit.locator('#sa-month-archive table select').first().selectOption('oneOff');
  await p.waitForFunction(()=>JSON.parse(localStorage.getItem('salon-budget-studio-analysis')).expenseClasses.demo2==='oneOff');
  assert.equal(num((await values())[2]),900);
- await unit.getByText('Проверка данных',{exact:true}).click();
- await unit.getByText(/Классификация расходных операций/).click();
- await unit.locator('#sa-month-review table select').first().selectOption('common');
+ await unit.getByText('Настройки месяца',{exact:true}).click();
+ await unit.getByText(/Назначение расходов/).click();
+ await unit.locator('#sa-month-archive table select').first().selectOption('common');
  assert.equal(num((await values())[2]),1200);
  await p.getByRole('tab',{name:'Аналитика',exact:true}).click();
  await p.locator('#sa-periodic summary').click();
@@ -60,10 +61,9 @@ try{
    await section.locator(':scope > summary').click();
    await section.getByText(summary).click();return section;
  }
- let hist=await openHistory(/Принадлежность закупок/);
- await hist.locator('p').filter({hasText:'Тестовый состав'}).locator('select').selectOption('Массаж тела');
- hist=await openHistory(/Потребители материалов/);
- await hist.locator('p').filter({hasText:'Демо-массаж'}).locator('select').selectOption('Массаж тела');
+ await p.evaluate(()=>{const key="salon-budget-studio-analysis",a=JSON.parse(localStorage.getItem(key));delete a.materialMembership;localStorage.setItem(key,JSON.stringify(a));});await p.reload();await p.getByRole("tab",{name:"Экономика услуг",exact:true}).click();
+ const hist=await openHistory(/Назначить направление закупке/);
+ await hist.locator('label').filter({hasText:'Тестовый состав'}).locator('select').selectOption('Тест');
  assert.equal(num((await values())[2]),1150);
  await p.reload();await p.getByRole('tab',{name:'Экономика услуг',exact:true}).click();
  assert.equal(num((await values())[2]),1150);

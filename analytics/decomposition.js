@@ -204,7 +204,12 @@ function monthLoad(period,data,periodic){
     const start=A.shiftMonth(month,1-(settings.materialPolicy?.months??3));
     const inWindow=row=>row.date>=start+'-01'&&row.date.slice(0,7)<=month;
     const poolUnits=new Map(),poolCost=new Map();
-    const membership=row=>settings.materialMembership?.[JSON.stringify([row.master,row.procedure])];
+    const estimate=g=>poolCost.get(g)>0&&poolUnits.get(g)>0?poolCost.get(g)/poolUnits.get(g):null;
+    const membership=row=>{
+      const service=idx.resolve(row.procedure).service;
+      return settings.materialMembership?.[JSON.stringify([row.master,row.procedure])]||
+        settings.costs?.[service?.id]?.materialGroup||service?.materialGroupId||service?.category||null;
+    };
     if(normalized){
       for(const row of all.input.entries.filter(inWindow)){
         const g=membership(row);if(g)poolUnits.set(g,(poolUnits.get(g)??0)+1);
@@ -248,9 +253,8 @@ function monthLoad(period,data,periodic){
           entries.reduce((total,e)=>{
             const g=membership(e);
             if(g==='Не потребляет')return total;
-            const cost=poolCost.get(g),units=poolUnits.get(g);
-            if(g&&!(cost>0&&units>0))return null;
-            return total==null?null:total+(g?cost/units:(all.supplies.costs.get(e)??0));
+            const value=estimate(g)??(all.supplies.costs.get(e)>0?all.supplies.costs.get(e):null);
+            return total==null||value==null?null:total+value;
           },0);
         const share=ratio(row.revenue,all.revenue);
         const variable=share==null?null:all.variable*share;
@@ -295,6 +299,7 @@ function monthLoad(period,data,periodic){
       period.fullModelProfit-=sum(computed.map(r=>(r.materials??r.bought??0)-(r.bought??0)));
       period.preliminary=without.length>0||all.entries.some(e=>!membership(e)&&num(monthTerms[key(e)])==null&&num(settings.costs?.[key(e)]?.materials)==null)||load.totals.unknown>0||computed.some(r=>r.observed&&r.materials==null);
     }
+    period.materialHistory={start,poolUnits,poolCost,membership,inWindow,estimate};
     return period;
   }
 
@@ -324,7 +329,7 @@ function monthLoad(period,data,periodic){
       const chosen=values.payMode??'observed';
       const rate=chosen==='percent'||chosen==='mixed'?num(values.rate):0;
       const fixed=chosen==='observed'?baselinePay:chosen==='fixed'||chosen==='mixed'?num(values.fixed):0;
-      if([price,qty,materials,rate,fixed].some(v=>v==null||v<0)||!Number.isInteger(qty)||rate>100||base.margin==null||base.overhead==null) return null;
+      if([price,qty,materials,rate,fixed].some(v=>v==null||v<0)||!Number.isInteger(qty)||rate>100||(!period.normalized&&base.margin==null)||base.overhead==null) return null;
       const revenue=price*qty;
       const percentPay=price*rate/100;
       const payPerSale=fixed+percentPay;

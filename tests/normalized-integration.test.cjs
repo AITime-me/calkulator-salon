@@ -12,7 +12,7 @@ function analyze(settings={},operations=[operation],entries=[entry]){
 }
 test('internet expense flows through fixed unit burden, price and monthly business; cash stays unchanged',()=>{
  for(const [settings,expected] of [[{},300],[{terms:{internet:3}},100],[{expenseClasses:{internet:'oneOff'}},0]]){
-  const period=analyze(settings),row=period.view()[0];assert.equal(row.overhead,expected);
+  const period=analyze({...settings,costs:{s:{materials:0}}}),row=period.view()[0];assert.equal(row.overhead,expected);
   assert.equal(row.minPrice,900+expected);assert.equal(period.summary.netProfit,1000);
   for(const count of [1,10]){
    const r=D.scenario(period,[{base:row,values:{price:2200,count,materials:0,payMode:'observed'}}]);
@@ -37,4 +37,11 @@ test('visit equivalents inside the economic group do not multiply fixed expenses
  assert.equal(rows.length,2);
  assert.equal(rows.find(r=>r.id==='s').overhead,150);
  assert.equal(rows.reduce((sum,r)=>sum+r.overhead,0),300);
+});
+test('missing purchases do not imply zero; trial material cost permits pricing without rewriting history',()=>{
+ const period=analyze(), base=period.view()[0];
+ assert.equal(base.materials,null);assert.equal(base.minPrice,null);assert.equal(base.profit,null);
+ const forecast=D.scenario(period,[{base,values:{count:2,price:2200,materials:75,payMode:'observed'}}]);
+ assert.equal(forecast.details[0].materialCost,150);assert.equal(forecast.details[0].profit,2150);
+ assert.equal(base.materials,null);
 });

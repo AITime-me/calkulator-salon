@@ -117,3 +117,16 @@
   #studio-model .sa-filters label { max-width: 100%; }
   #studio-model .sa-filters select { min-width: 0; width: 100%; }
 }
+.sa-volume .sa-gridline{stroke:var(--border);stroke-width:1}
+.sa-volume .sa-point-fact,.sa-legend .fact{fill:#24629a;color:#24629a}
+.sa-volume .sa-point-plan,.sa-legend .plan{fill:#b45c17;color:#b45c17}
+.sa-volume .sa-point-zero{fill:var(--surface);stroke:var(--text);stroke-width:2}
+.sa-legend{display:flex;gap:1rem;flex-wrap:wrap;margin:.5rem 0}
+#sa-month-review td button,#sa-month-review td select{margin:.25rem}
+#sa-month-review select,#sa-material-history select{max-width:100%;padding:.45rem;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--text)}
+#sa-month-archive td .sa-button{margin:.25rem}
+#sa-month-archive select,#sa-directory-tools select,#sa-material-history select{padding:.5rem;border-radius:8px;max-width:100%;font:inherit;color:inherit;background:var(--surface);border:1px solid var(--border)}
+#sa-directory-tools form,#sa-directory-tools details,#sa-month-archive>button{margin-block:.75rem}
+[data-sales-chart] .sa-table-wrap table{min-width:0;width:100%;table-layout:fixed}
+[data-sales-chart] .sa-table-wrap th{white-space:normal}
+@media(max-width:600px){.sa-volume text{font-size:17px}.sa-legend{gap:.35rem .75rem;font-size:.82rem}}

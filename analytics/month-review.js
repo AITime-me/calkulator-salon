@@ -7,7 +7,7 @@ function mountMonthReview(host,{period,read,save,format,periodic}){
   if(latest?.locked){
     const result=makeClosedReview(latest,format);
     const reopen=document.createElement('button');reopen.type='button';reopen.className='sa-button';
-    reopen.textContent='Открыть новую ревизию';
+    reopen.textContent='Открыть месяц';
     reopen.onclick=()=>{
       const versions=read().monthReviews?.[month]??[];
       if(!versions.at(-1)?.locked)return;
@@ -15,7 +15,7 @@ function mountMonthReview(host,{period,read,save,format,periodic}){
         locked:false,status:'переоткрыто'}]});
       mountMonthReview(host,{period,read,save,format,periodic});
     };
-    host.replaceChildren(result,reopen);return;
+    host.textContent='Месяц закрыт';document.getElementById('sa-month-archive')?.replaceChildren(result,reopen);return;
   }
   const {common,revenue,load,plan,totals,categories,labels,expenses,classify,classifications}=StudioDecomposition.monthLoad(period,data,periodic);
   const make=(tag,text)=>{const el=document.createElement(tag);if(text!=null)el.textContent=text;return el;};
@@ -28,12 +28,12 @@ function mountMonthReview(host,{period,read,save,format,periodic}){
     const select=make('select');
     categories.forEach((key,i)=>select.add(new Option(labels[i],key,false,key===chosen)));
     const cell=make('td');cell.append(select);tr.append(cell);body.append(tr);
-    const template=make('button','Запомнить для следующих оплат');template.type='button';
+    const template=make('button','Запомнить для следующих оплат');template.type='button';template.className='sa-button sa-subtle';
     template.onclick=()=>{save('recurringClasses',{[templateKey]:{from:row.date,kind:select.value}});template.textContent='Шаблон сохранён';};
     const similar=expenses.filter(op=>op.category===row.category&&(op.description??'')===(row.description??''));
     if(similar.length>1){
       const bulk=make('button','Применить ко всем совпадениям за месяц: '+similar.length);
-      bulk.type='button';bulk.onclick=()=>save('expenseClasses',Object.fromEntries(similar.map(op=>[op.id,select.value])));
+      bulk.type='button';bulk.className='sa-button sa-subtle';bulk.onclick=()=>save('expenseClasses',Object.fromEntries(similar.map(op=>[op.id,select.value])));
       cell.append(bulk);
     }
     cell.append(template);
@@ -50,33 +50,23 @@ function mountMonthReview(host,{period,read,save,format,periodic}){
   const bridge=StudioEconomicsV2.cashBridge({cashRevenue:period.summary.totalIncome,
     cashExpenses:period.summary.totalWithRent,journalRevenue:(period.journalRevenue??period.revenue)+period.productRevenue,postedPayroll:period.summary.fot,
     accruedPayroll:period.payroll.total,revenueAdjustment:recognitionDelta,expenseAdjustment:plan-common});
-  const bridgePanel=make('details');bridgePanel.append(make('summary','Почему результат отличается от денежного остатка'));
-  if(bridge.bridge){
-    const parts=[['Результат модели с известными уточнениями',bridge.economicResult],
-      ['Кассовые поступления минус ведомость и товары',bridge.bridge.cashLessJournal],
-      ['Начисленный ФОТ минус проведённый',bridge.bridge.payrollDelta],
-      ['Разница по ранее оплаченным услугам',bridge.bridge.recognition],
-      ['Поправка расхода по периоду',bridge.bridge.normalization],['Денежный результат',bridge.cashResult]];
-    for(const [name,v] of parts)bridgePanel.append(make('p',name+': '+format(v)));
-  }
   const snapshot={month,version:2,createdAt:new Date().toISOString(),revenue,common,plan,load,totals,
     payrollDifference:period.postedDifference,cashDifference:period.revenueDifference,
     unresolvedZeroLines:period.without.length};
   const status=totals.unknown||period.without.length||Math.abs(period.postedDifference)>.01||
     Math.abs(period.revenueDifference)>.01?'предварительно':'расчётная оценка';
-  const results=make('p','Ведомость услуг и товары: '+format(revenue)+' · Общие расходы: '+format(common)+
-    ' · Нагрузка: '+(load==null?'—':(load*100).toFixed(2)+'%')+' · Нормализовано по известным периодам: '+format(plan)+
-    ' · Неклассифицировано: '+format(totals.unknown)+' · '+status+'.');
-  const residual=make('p','Строк без положительной цены: '+period.without.length+'; фактические выплаты по ним: '+
-    format(period.without.reduce((n,e)=>n+(e.masterPayout??0),0))+'. Эти выплаты не исчезают. Связь с предоплатой или подарком требует проверки.');
-  const detail=make('details'),summary=make('summary','Классификация расходных операций');detail.append(summary,table);
-  const freeze=make('button','Сохранить ревизию расчёта');freeze.type='button';freeze.className='sa-button';
-  freeze.onclick=()=>{
-    const latest=read().monthReviews?.[month]??[];
-    save('monthReviews',{[month]:[...latest,{...snapshot,status}]});
-    mountMonthReview(host,{period,read,save,format,periodic});
-  };
-  const lock=make('button','Зафиксировать и закрыть расчёт');lock.className='sa-button';lock.type='button';
+  const issues=[];
+  if(totals.unknown)issues.push('Расходы без категории: '+format(totals.unknown)+'. Выберите назначение операции.');
+  if(Math.abs(period.postedDifference)>.01)issues.push('Выплаты расходятся с начислениями на '+format(period.postedDifference)+'. Сверьте зарплаты за месяц.');
+  if(Math.abs(period.revenueDifference)>.01)issues.push('Оплаты отличаются от стоимости услуг на '+format(period.revenueDifference)+'. Проверьте связанные платежи.');
+  const unresolved=period.without.filter(e=>!data.recognizedLines?.[e.id]);
+  if(unresolved.length)issues.push('Услуги без установленной цены: '+unresolved.length+'. Выплачено мастерам: '+format(unresolved.reduce((n,e)=>n+(e.masterPayout??0),0))+'. Уточните оплату или отметьте подарок.');
+  const missing=period.view().filter(r=>r.observed&&r.missingMaterial);
+  if(missing.length)issues.push('Нет стоимости материалов для '+missing.length+' позиций. Прибыль по ним предварительная; укажите закупку или норму.');
+  const results=make('div');if(!issues.length)results.textContent='Данные проверены';
+  issues.forEach(text=>results.append(make('p',text)));
+  const detail=make('details');detail.append(make('summary','Назначение расходов'),table);
+  const lock=make('button','Закрыть месяц');lock.className='sa-button';lock.type='button';
   lock.onclick=()=>{
     const versions=read().monthReviews?.[month]??[];
     if(versions.at(-1)?.locked)return;
@@ -86,76 +76,56 @@ function mountMonthReview(host,{period,read,save,format,periodic}){
     save('monthReviews',{[month]:[...versions,frozen]});
     mountMonthReview(host,{period,read,save,format,periodic});
   };
-  const list=make('details');list.append(make('summary','Сохранённые ревизии: '+histories.length));
-  histories.forEach((r,i)=>list.append(make('p','#'+(i+1)+' · '+r.createdAt+' · '+r.status+' · G '+format(r.common)+' · R '+format(r.revenue)+' · план '+format(r.plan))));
-  const recognition=make('div');
-  host.replaceChildren(results,residual,bridgePanel,detail,recognition,freeze,lock,list);
-  mountRecognitionReview(recognition,{period,read,save,format});
+  const archive=document.getElementById('sa-month-archive');
+  const list=make('details');list.append(make('summary','История закрытия месяца'));
+  histories.filter(r=>r.locked).forEach(r=>list.append(make('p',r.createdAt+' · '+format(r.plan))));
+  archive?.replaceChildren(detail,lock,list);
+  host.replaceChildren(results);
+  if(unresolved.length){const recognition=make('div');host.append(recognition);mountRecognitionReview(recognition,{period,read,save,format});}
+
 }
 
 function mountMaterialReview(host,{period,read,save,format}){
   const make=(tag,text)=>{const el=document.createElement(tag);if(text!=null)el.textContent=text;return el;};
   const month=period.month;
   const inputs=period.input;
-  const groups=['Перманент','Косметология','Массаж тела','Ресницы / укладка','Брови','Аппаратные','Удаление','Инъекции'];
-  const group=make('select');groups.forEach(g=>group.add(new Option(g,g)));
-  const window=make('select');[3,6,12].forEach(n=>window.add(new Option(n+' мес.',n)));
-  window.value=String(read().materialPolicy?.months??3);
-  const result=make('p'),body=make('div');
-  function draw(){
-    const start=StudioAnalysisCore.shiftMonth(month,1-Number(window.value));
-    const inRange=r=>r.date>=start+'-01'&&r.date.slice(0,7)<=month;
-    const ops=inputs.operations.filter(r=>r.type==='expense'&&/материал/i.test(r.category)&&inRange(r));
-    const entries=inputs.entries.filter(inRange);
-    const current=read();
-    const assignments=current.materialAssignments??{};
-    const membership=current.materialMembership??{};
-    let purchases=0,units=0;
-    const unknownOps=ops.filter(r=>!assignments[r.id]);
-    const choose=(value,options,handler)=>{
-      const el=make('select');el.add(new Option('Не определено',''));
-      options.forEach(g=>el.add(new Option(g,g,false,g===value)));
-      el.onchange=()=>{handler(el.value);draw();};return el;
-    };
-    const opTable=make('details');opTable.append(make('summary','Принадлежность закупок · '+ops.length));
-    for(const r of ops){
-      const selection=assignments[r.id];if(selection===group.value)purchases+=r.amount;
-      const line=make('p',r.date+' · '+(r.description||r.category)+' · '+format(r.amount)+' ');
-      line.append(choose(selection,[...groups,'Общие расходники'],g=>save('materialAssignments',{[r.id]:g})));
-      opTable.append(line);
+  const h=period.materialHistory,settings=read();
+  const periodSelect=make('select');[3,6,12].forEach(n=>periodSelect.add(new Option(n+' мес.',n)));
+  periodSelect.value=String(settings.materialPolicy?.months??3);
+  periodSelect.onchange=()=>save('materialPolicy',{months:Number(periodSelect.value)});
+  const label=make('label','Период закупок ');label.append(periodSelect);
+  const groups=[...new Set([...h.poolUnits.keys(),...h.poolCost.keys()])].filter(g=>g!=='Не потребляет').sort();
+  const sections=groups.map(g=>{
+    const details=make('details');details.className='sa-note';details.append(make('summary',g));
+    const stats=make('div');stats.className='sa-metrics';
+    const mean=h.estimate(g);
+    for(const [title,value] of [['Закупки',format(h.poolCost.get(g)??0)],['Выполнено процедур',(h.poolUnits.get(g)??0)+' шт.'],['Материалы на процедуру',format(mean)],['Источник',mean==null?'Недостаточно данных':'Закупки за выбранный период']]){
+      const metric=make('div');metric.append(make('span',title),make('strong',value));stats.append(metric);
     }
-    const variants=new Map();
-    for(const row of entries){
-      const key=JSON.stringify([row.master,row.procedure]);
-      variants.set(key,(variants.get(key)??0)+1);
-      if(membership[key]===group.value)units++;
-    }
-    const serviceTable=make('details');serviceTable.append(make('summary','Потребители материалов · исполнитель и строка услуги'));
-    for(const [key,count] of variants){
-      const [master,name]=JSON.parse(key);
-      const line=make('p',name+' · '+master+' · '+count+' строк ');
-      line.append(choose(membership[key],[...groups,'Не потребляет'],g=>save('materialMembership',{[key]:g})));
-      serviceTable.append(line);
-    }
-    const estimate=StudioEconomicsV2.materialPool({purchases,units});
-    const mean=estimate.perUnit;
-    const months=new Set(entries.map(r=>r.date.slice(0,7)));
-    result.textContent='Закупки группы: '+format(purchases)+' · оказано по ведомости: '+units+
-      ' · оценка за строку: '+format(mean)+' · месяцев с записями: '+months.size+
-      '. Без классификации: '+unknownOps.length+' закупок. Оценка по строкам, не складская норма; курсы и дозировки требуют подтверждённых единиц.';
-    body.replaceChildren(opTable,serviceTable);
+    for(const r of inputs.operations.filter(r=>h.inWindow(r)&&settings.materialAssignments?.[r.id]===g))details.append(make('p',r.date+' · '+(r.description||r.category)+' · '+format(r.amount)));
+    const names=[...new Set(inputs.entries.filter(r=>h.inWindow(r)&&h.membership(r)===g).map(r=>r.procedure))];
+    details.append(make('p','Услуги: '+names.join(', ')));
+    const section=make('section');section.className='sa-block';section.append(make('h4',g),stats,details);details.firstChild.textContent='Закупки и связанные услуги';
+    return section;
+  });
+  const edit=make('details');edit.className='sa-note';edit.append(make('summary','Назначить направление закупке'));
+  for(const op of inputs.operations.filter(r=>r.type==='expense'&&/материал/i.test(r.category)&&h.inWindow(r))){
+    const l=make('label',op.date+' · '+(op.description||op.category)+' · '+format(op.amount)+' ');
+    const select=make('select');select.add(new Option('Не выбрано',''));
+    for(const g of [...new Set([...groups,'Общие расходники'])])select.add(new Option(g,g,false,settings.materialAssignments?.[op.id]===g));
+    select.onchange=()=>save('materialAssignments',{[op.id]:select.value});l.append(select);edit.append(l);
   }
-  group.onchange=draw;window.onchange=()=>{save('materialPolicy',{months:Number(window.value)});draw();};
-  host.replaceChildren(group,window,result,body);draw();
+  host.replaceChildren(label,...sections,edit);
+
 }
 
 function mountRecognitionReview(host,{period,read,save,format}){
   const make=(tag,text)=>{const el=document.createElement(tag);if(text!=null)el.textContent=text;return el;};
   const types={unknown:'Не выяснено',course:'Курс',certificate:'Сертификат',gift:'Подарок',free:'Бесплатная услуга',missing:'Не указана цена'};
-  const details=make('details');details.append(make('summary','Признание выручки · строки ведомости'));
+  const details=make('details');details.append(make('summary','Уточнить оплату услуги'));
   const output=make('p');
   let recognized=0,unknown=0;
-  for(const row of period.entries){
+  for(const row of period.without.filter(e=>!read().recognizedLines?.[e.id])){
     const link=read().recognizedLines?.[row.id];
     const amount=link?.amount??(row.serviceRevenue>0?row.serviceRevenue:null);
     if(amount==null)unknown++;else recognized+=amount;
@@ -183,8 +153,6 @@ function mountRecognitionReview(host,{period,read,save,format}){
       mountRecognitionReview(host,{period,read,save,format});
     };
   }
-  output.textContent='Ведомость с подтверждёнными уточнениями: '+format(recognized)+' · без суммы: '+unknown+
-    '. Положительные записи без связи с договором остаются суммами ведомости, не доказанной выручкой оказания. Денежные операции не изменяются.';
   host.replaceChildren(output,details);
 }
 
@@ -193,7 +161,7 @@ function makeClosedReview(snapshot,format){
   const el=document.createElement('p');
   el.textContent='Зафиксировано '+snapshot.createdAt+' · '+snapshot.status+
     '. Выручка: '+format(snapshot.revenue)+' · общие расходы: '+format(snapshot.common)+
-    ' · нормализованный пул: '+format(snapshot.plan)+' · ФОТ, разница: '+format(snapshot.payrollDifference)+
-    '. Это сохранённая ревизия, текущие настройки её не пересчитывают.';
+    ' · расходы за месяц: '+format(snapshot.plan)+' · ФОТ, разница: '+format(snapshot.payrollDifference)+
+    '. Условия закрытого месяца сохранены.';
   return el;
 }
