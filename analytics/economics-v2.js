@@ -126,6 +126,24 @@ const StudioEconomicsV2 = (() => {
       difference:cashRevenue-cashExpenses-economicResult-Object.values(bridge).reduce((a,b)=>a+b,0)};
   }
 
-  return {unit,target,business,materialEstimate,distribute,recognizeCourse,offer,termsFor,allocationByGroup,cashBridge};
+  function comparePlans(entries,variants,resolveService,common){
+    const before=[],after=[],excluded=[];
+    for(const row of entries){
+      const serviceId=resolveService(row);
+      const key=JSON.stringify([serviceId,row.master??'']);
+      const plan=variants[key]??variants[JSON.stringify([serviceId,''])];
+      if(!plan||!(row.serviceRevenue>0)||!known(row.masterPayout)||
+          plan.units!==1||plan.visits!==1||![plan.fixed,plan.rate,plan.price,plan.other,plan.material].every(known)||
+          plan.applyToRegular!==true||!row.regularConfirmed){
+        excluded.push(row.id);continue;
+      }
+      before.push({id:row.id,quantity:1,price:row.serviceRevenue,fixed:row.masterPayout,rate:0,
+        otherRate:plan.other/100,material:plan.material});
+      after.push({id:row.id,quantity:1,price:plan.price,fixed:plan.fixed,rate:plan.rate/100,
+        otherRate:plan.other/100,material:plan.material});
+    }
+    return {before,after,included:before.length,excluded:excluded.length,unresolved:excluded,common};
+  }
+  return {unit,target,business,materialEstimate,distribute,recognizeCourse,offer,termsFor,allocationByGroup,cashBridge,comparePlans};
 })();
 if (typeof module !== 'undefined') module.exports = StudioEconomicsV2;

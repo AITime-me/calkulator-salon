@@ -387,7 +387,13 @@
       }
       const catalog=[...p.index.ids.values()].filter(row=>!row.id.startsWith('directory:')||
         !source.services.some(service=>core.normalize(service.name)===core.normalize(row.name)));
-      mountBusinessComparison(modelPanel.querySelector('[data-business-comparison]'),stored().comparison,state.month);
+      const saved=stored();
+      const variants=saved.pricePlans?.[state.month]?.variants??{};
+      const lines=p.entries.map(row=>({...row,regularConfirmed:saved.regularSales?.[row.id]===true}));
+      const prepared=StudioEconomicsV2.comparePlans(lines,variants,row=>p.index.resolve(row.procedure).service?.id,p.overhead);
+      const comparison={...saved.comparison};
+      if(prepared.included||!comparison[state.month])comparison[state.month]=prepared;
+      mountBusinessComparison(modelPanel.querySelector('[data-business-comparison]'),comparison,state.month);
       const planner={catalog,
         month:state.month,read:stored,save:store,referenceLoad:core.ratio(p.overhead,p.revenue)};
       mountPricePlanner(modelPanel.querySelector('[data-price-planner]'),planner);

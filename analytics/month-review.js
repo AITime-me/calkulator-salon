@@ -151,6 +151,12 @@ function mountRecognitionReview(host,{period,read,save,format}){
     const amount=link?.amount??(row.serviceRevenue>0?row.serviceRevenue:null);
     if(amount==null)unknown++;else recognized+=amount;
     const line=make('details');line.append(make('summary',row.date+' · '+row.procedure+' · '+format(amount)));
+    if(row.serviceRevenue>0&&row.id){
+      const tag=make('label','Подтверждена разовая услуга (не курс, не сертификат) ');
+      const toggle=make('input');toggle.type='checkbox';toggle.checked=read().regularSales?.[row.id]===true;
+      toggle.onchange=()=>save('regularSales',{[row.id]:toggle.checked});
+      tag.append(toggle);line.append(tag);
+    }
     const form=make('form');form.className='sa-filters';
     const type=make('select');Object.entries(types).forEach(([k,v])=>type.add(new Option(v,k,false,k===link?.type)));
     const pay=make('input');pay.type='number';pay.min=0;pay.step='.01';pay.value=link?.amount??'';pay.placeholder='Признанная сумма, ₽';

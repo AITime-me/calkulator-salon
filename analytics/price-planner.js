@@ -24,6 +24,7 @@ function mountPricePlanner(host,{catalog,month,read,save,referenceLoad}) {
     overhead:input('Общие расходы, ₽ за визит'),units:input('Единиц в предложении'),
     visits:input('Визитов'),goal:input('Целевая рентабельность, %'),step:input('Шаг цены, ₽')
   };
+  const apply=document.createElement('input');apply.type='checkbox';label('Использовать для явно разовых продаж',apply);
   const button=document.createElement('button');button.className='sa-button';
   button.textContent='Сохранить вариант в сценарии';form.append(button);
   const output=document.createElement('p');host.replaceChildren(form,output);
@@ -50,6 +51,7 @@ function mountPricePlanner(host,{catalog,month,read,save,referenceLoad}) {
     const values=saved??{price:ref,reference:ref,units:1,visits:1,goal:5,step:1,
       overhead:ref!=null&&referenceLoad!=null?ref*referenceLoad:null};
     for(const [k,n] of Object.entries(fields))n.value=values[k]??'';
+    apply.checked=values.applyToRegular===true;
     calculate();
   }
   selector.onchange=load;master.onchange=load;
@@ -63,6 +65,7 @@ function mountPricePlanner(host,{catalog,month,read,save,referenceLoad}) {
     event.preventDefault();
     const latest=read().pricePlans?.[month]??settings;
     const values=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,num(v)]));
+    values.applyToRegular=apply.checked;
     save('pricePlans',{[month]:{...latest,version:1,variants:{...latest.variants,[key()]:values}}});
     calculate();output.append(' · Вариант сохранён.');
   };

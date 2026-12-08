@@ -64,3 +64,11 @@ test('signed bridge reverses recognition and periodization without hidden calibr
  assert.equal(result.cashResult,39);
  assert.equal(result.difference,0);
 });
+test('catalog price simulations require agreement on regular sales and keep prepaid rows excluded',()=>{
+ const {comparePlans}=require('../analytics/economics-v2');
+ const rows=[{id:'regular',regularConfirmed:true,serviceRevenue:100,masterPayout:25},{id:'unknown',serviceRevenue:100,masterPayout:25}];
+ const plans={'["x",""]':{price:120,units:1,visits:1,fixed:25,rate:0,other:10,material:5,applyToRegular:true}};
+ const r=comparePlans(rows,plans,()=> 'x',30);
+ assert.equal(r.included,1);assert.deepEqual(r.unresolved,['unknown']);
+ assert.equal(Math.round(business(r.after,30).profit-business(r.before,30).profit),18);
+});
