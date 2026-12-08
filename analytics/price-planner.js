@@ -92,20 +92,24 @@ function mountBusinessComparison(host,scenarios,month){
   const button=document.createElement('button');button.type='button';button.className='sa-button';button.textContent='Новый прайс';
   const volume=document.createElement('input');volume.type='number';volume.min='0';volume.step='any';volume.value='100';
   const label=document.createElement('label');label.append('Объём, % от базы ',volume);
+  const cost=document.createElement('input');cost.type='number';cost.step='any';cost.value='0';
+  const costLabel=document.createElement('label');costLabel.append('Изменение общих расходов, ₽ ',cost);
   const output=document.createElement('p');
   const baseline=E.business(pack.before,0);
   let changed=false;
   function show(){
     const scale=volume.value===''?null:volume.valueAsNumber/100;
     if(!Number.isFinite(scale)||scale<0){output.textContent='Укажите неотрицательный объём.';return;}
+    const added=cost.valueAsNumber;
+    if(!Number.isFinite(added)){output.textContent='Укажите изменение расходов.';return;}
     const lines=(changed?pack.after:pack.before).map(line=>({...line,quantity:line.quantity*scale}));
     const result=E.business(lines,0);
     if(result.status!=='calculated'||baseline.status!=='calculated'){output.textContent='Недостаточно данных.';return;}
     const money=n=>n.toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽';
     output.textContent=(changed?'Новый прайс':'Исходный прайс')+' · Выручка сопоставленной части: '+money(result.revenue)+
       ' · Изменение вклада в прибыль при неизменных общих расходах: '+money(result.contribution-baseline.contribution)+
-      '. Строк включено: '+pack.included+'; исключено: '+pack.excluded+'. Это не прибыль всей студии.';
+      '. После изменения общих расходов: '+money(result.contribution-baseline.contribution-added)+'. Строк включено: '+pack.included+'; исключено: '+pack.excluded+'. Это не прибыль всей студии.';
   }
   button.onclick=()=>{changed=!changed;button.textContent=changed?'Исходный прайс':'Новый прайс';show();};
-  volume.oninput=show;host.replaceChildren(button,label,output);show();
+  cost.oninput=volume.oninput=show;host.replaceChildren(button,label,costLabel,output);show();
 }

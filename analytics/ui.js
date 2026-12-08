@@ -74,7 +74,7 @@
     const trend=(now,before,rate=false)=>now==null||before==null?'—':
       rate?((now-before)>0?'+':'')+points(now-before):signed(now-before);
     const classValue=v=>'<b class="'+color(v)+'">'+signed(v)+'</b>';
-    const availableMonths=()=>[...new Set([...adapter.months(),...source.visits.map(row=>row.date.slice(0,7))])].sort();
+    const availableMonths=()=>[...new Set([...adapter.months(),...Object.keys(stored().comparison??{}),...source.visits.map(row=>row.date.slice(0,7))])].sort();
     const monthData=()=>D.analyze(adapter,state.month,source,stored());
 
     function summaryCards(period,previous) {
