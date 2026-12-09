@@ -227,6 +227,19 @@
         '. Касса услуг минус ведомость: '+signed(p.revenueDifference)+'.</p></details>';
     }
 
+    function directionRanking(rows){
+      const groups=new Map();
+      for(const row of rows){
+        if(!row.category||!row.observed)continue;
+        if(!groups.has(row.category))groups.set(row.category,[]);
+        groups.get(row.category).push(row);
+      }
+      if(groups.size<2)return '';
+      const ranked=[...groups].map(([name,items])=>({name,items,profit:items.every(r=>r.profit!=null)?core.sum(items.map(r=>r.profit)):null}));
+      return '<details class="sa-note"><summary>Прибыль по направлениям</summary>'+ranked.sort((a,b)=>(b.profit??-Infinity)-(a.profit??-Infinity)).map(g=>
+        '<details><summary>'+escape(g.name)+' · '+(g.profit==null?'не все затраты известны':signed(g.profit))+'</summary>'+
+        g.items.map(r=>'<button class="sa-link" data-scenario-service="'+escape(r.id)+'">'+escape(r.name)+' · '+signed(r.profit)+'</button>').join('<br>')+'</details>').join('')+'</details>';
+    }
     function renderUnit(months) {
       if(state.demo){
         const p=monthData(),base=p.view();
@@ -275,7 +288,7 @@
         bars('Предельная стоимость материалов на процедуру',rows,'limit',signed,'materials')+
         '<div class="sa-charts">'+(rows.some(r=>r.count>0)?bars('Завершённые визиты',rows,'count',number):'')+(rows.some(r=>r.hours>0)?bars('Занятое время, часов',rows,'hours',number):'')+
         (rows.some(r=>r.perHour!=null)?bars('Расчётная прибыль на час',rows,'perHour',signed):'')+'</div>'+(p.preliminary?'':growth(rows,p))+
-        '<div id="sa-service-detail"></div><details class="sa-note" id="sa-units-table"'+(state.tableOpen?' open':'')+'><summary>Подробная таблица услуг</summary><div class="sa-filters"><label>Название<input type="search" id="sa-unit-search"></label><label>Прибыльность<select id="sa-unit-profit"><option value="">Все</option><option value="positive">С прибылью</option><option value="negative">С убытком</option><option value="unknown">Недостаточно данных</option><option value="zero">Без прибыли</option></select></label></div>'+
+        directionRanking(rows)+'<div id="sa-service-detail"></div><details class="sa-note" id="sa-units-table"'+(state.tableOpen?' open':'')+'><summary>Подробная таблица услуг</summary><div class="sa-filters"><label>Название<input type="search" id="sa-unit-search"></label><label>Прибыльность<select id="sa-unit-profit"><option value="">Все</option><option value="positive">С прибылью</option><option value="negative">С убытком</option><option value="unknown">Недостаточно данных</option><option value="zero">Без прибыли</option></select></label></div>'+
         '<div class="sa-table-wrap" role="region" tabindex="0" aria-label="Таблица экономики услуг"><table><thead><tr>'+
         [['Услуга','name'],['Количество','observed'],['Цена','check'],['Себестоимость','costUnit'],
           ['Прибыль с процедуры','perSale'],['Рентабельность','profitRatio'],['Минимальный чек','minPrice'],['Прибыль за месяц','profit']]
@@ -624,6 +637,20 @@
             ['Новых пакетов для компенсации',offer.effect.required??'Не окупится'],['Предел рекламы',cash(offer.effect.maxAdvertising??0)],
             ['Эффект предложения',classValue(offer.effect.delta)],['Выплата мастеру за месяц',cash(row.payout)],['Прибыль услуги за месяц',classValue(row.profit)]
           ]));
+          const count=Number(values.added??0);
+          const slope=offer.newPackContribution;
+          const profit=n=>row.profit+(n-count)*slope;
+          const xmax=Math.max(5,count),low=Math.min(0,profit(0),profit(xmax)),high=Math.max(0,profit(0),profit(xmax));
+          const y=p=>155-(p-low)/(high-low||1)*125;
+          const graph='<section class="sa-block"><h3>Прибыль услуги при росте числа новых пакетов</h3>'+
+            '<svg class="sa-volume" viewBox="0 0 600 200" role="img" aria-label="Месячная прибыль при изменении числа дополнительных пакетов">'+
+            '<line class="sa-zero" x1="88" x2="558" y1="'+y(0)+'" y2="'+y(0)+'"/>'+
+            '<line class="sa-volume-line" x1="88" x2="558" y1="'+y(profit(0))+'" y2="'+y(profit(xmax))+'"/>'+
+            '<circle class="sa-point-plan" r="6" cx="'+(88+470*count/xmax)+'" cy="'+y(row.profit)+'"/>'+
+            '<text x="5" y="'+y(high)+'">'+number(high)+'</text><text x="5" y="'+y(low)+'">'+number(low)+'</text>'+
+            '<text x="88" y="185">0</text><text x="558" y="185" text-anchor="end">'+xmax+' новых пакетов</text></svg>'+
+            '<p>Без новых пакетов: '+signed(profit(0))+'. Каждый новый пакет: '+signed(slope)+'.</p></section>';
+          const chart=document.createElement('div');chart.innerHTML=graph;slot.append(chart);
         }else updateMarkup(slot,modelEconomics(row,result)+volumeChart(row)+modelBounds(row));
       }
       const comparison=result.details.length<2?'':'<div class="sa-table-wrap"><table><thead><tr><th>Услуга</th><th>Продажи</th><th>Выручка</th><th>Прибыль услуги</th></tr></thead><tbody>'+result.details.map(r=>'<tr><th><button class="sa-link" data-scenario-service="'+escape(r.base.id)+'">'+escape(r.base.name)+'</button></th><td>'+number(r.qty)+'</td><td>'+cash(r.revenue)+'</td><td>'+signed(r.profit)+'</td></tr>').join('')+'</tbody></table></div>';
