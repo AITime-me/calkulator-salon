@@ -3180,6 +3180,7 @@
         panel.classList.toggle('is-active', isActive);
         panel.hidden = !isActive;
       });
+      document.dispatchEvent(new CustomEvent('studio-mode',{detail:tabId}));
     }
 
     function initTabs() {

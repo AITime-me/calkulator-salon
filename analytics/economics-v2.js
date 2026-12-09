@@ -98,6 +98,30 @@ const StudioEconomicsV2 = (() => {
       required: deficit<=0?0:offer.contribution>0?Math.ceil(deficit/offer.contribution-1e-10):null};
   }
 
+  // A replacement consumes already planned visits; only new bundles add visits.
+  function packageMonth(line, plan) {
+    const {quantity,price,fixed,rate,otherRate,material,overhead}=line;
+    const {size,discount,replaced,added,listBasis,advertising=0}=plan;
+    if (![quantity,size,replaced,added].every(Number.isSafeInteger) ||
+        quantity<0 || size<1 || replaced<0 || added<0 || replaced*size>quantity ||
+        !known(discount) || discount>price) return null;
+    const regular=unit(line);
+    const paid=price-discount;
+    const pack=unit({price:paid,fixed:listBasis?fixed+rate*price:fixed,
+      rate:listBasis?0:rate,otherRate,material,overhead});
+    if (regular.status!=='calculated'||pack.status!=='calculated') return null;
+    const perPack={...pack, contribution:pack.contribution*size};
+    const effect=offerDemand(perPack,regular.contribution*size,replaced,added,advertising);
+    if (!effect) return null;
+    const ordinary=quantity-replaced*size;
+    const discounted=(replaced+added)*size;
+    return {ordinary,discounted,quantity:ordinary+discounted,paid,packagePrice:size*paid,
+      savings:size*discount,contribution:pack.contribution,normProfit:size*pack.profit,margin:pack.margin,
+      revenue:ordinary*price+discounted*paid,
+      payout:ordinary*(fixed+rate*price)+discounted*(fixed+rate*(listBasis?price:paid)),
+      effect, newPackContribution:perPack.contribution};
+  }
+
   function termsFor(versions,{serviceId,masterId,agreedAt,versionId}) {
     if (!versionId && !agreedAt) return {status:'unknown'};
     const matches=versions.filter(v=>v.serviceId===serviceId && (!v.masterId||v.masterId===masterId) &&
@@ -170,6 +194,6 @@ const StudioEconomicsV2 = (() => {
       remainingCost:available,perUnit:available/remaining};
   }
 
-  return {unit,target,business,materialEstimate,distribute,recognizeCourse,offer,offerDemand,termsFor,allocationByGroup,cashBridge,comparePlans,materialPool};
+  return {unit,target,business,materialEstimate,distribute,recognizeCourse,offer,offerDemand,packageMonth,termsFor,allocationByGroup,cashBridge,comparePlans,materialPool};
 })();
 if (typeof module !== 'undefined') module.exports = StudioEconomicsV2;

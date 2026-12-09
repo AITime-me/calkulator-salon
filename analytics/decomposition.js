@@ -324,22 +324,30 @@ function monthLoad(period,data,periodic){
     if (shifts<0||shifts>paidDays||fixedExtra<0) return null;
     const details=[];
     for(const {base,values} of rows) {
-      const price=num(values.price),qty=num(values.count),materials=num(values.materials),duration=num(values.duration);
+      const price=num(values.price),planned=num(values.count),materials=num(values.materials),duration=num(values.duration);
       const baselinePay=ratio(base.payout,base.observed);
       const chosen=values.payMode??'observed';
       const rate=chosen==='percent'||chosen==='mixed'?num(values.rate):0;
       const fixed=chosen==='observed'?baselinePay:chosen==='fixed'||chosen==='mixed'?num(values.fixed):0;
-      if([price,qty,materials,rate,fixed].some(v=>v==null||v<0)||!Number.isInteger(qty)||rate>100||(!period.normalized&&base.margin==null)||base.overhead==null) return null;
-      const revenue=price*qty;
+      if([price,planned,materials,rate,fixed].some(v=>v==null||v<0)||!Number.isInteger(planned)||rate>100||(!period.normalized&&base.margin==null)||base.overhead==null) return null;
+      const offer=values.packageMode?economics().packageMonth({
+        quantity:planned,price,fixed,rate:rate/100,otherRate:managerRate+historicRate,material:materials,
+        overhead:base.referenceOverhead??ratio(base.overhead,base.observed)
+      },{size:Number(values.size??1),discount:Number(values.discount??0),replaced:Number(values.replaced??0),
+        added:Number(values.added??0),listBasis:values.basis==='list',advertising:Number(values.advertising??0)}):null;
+      if(values.packageMode&&!offer)return null;
+      const qty=offer?.quantity??planned;
+      const revenue=offer?.revenue??price*qty;
       const percentPay=price*rate/100;
       const payPerSale=fixed+percentPay;
-      const payout=payPerSale*qty;
+      const payout=offer?.payout??payPerSale*qty;
       const other=(managerRate+historicRate)*revenue;
       const margin=revenue-payout-materials*qty-other;
       const baselineMargin=base.revenue-base.payout-base.materials-base.revenue*(baselineRate+historicRate);
-      const incremental=margin-baselineMargin;
+      const advertising=num(values.advertising)??0;
+      const incremental=margin-baselineMargin-advertising;
       const activeOverhead=base.overhead;
-      const scenarioExtras=rows.length===1?fixedExtra+shiftDelta+(originalSales-base.revenue)*(managerRate-baselineRate):0;
+      const scenarioExtras=period.normalized?advertising:rows.length===1?fixedExtra+shiftDelta+(originalSales-base.revenue)*(managerRate-baselineRate):0;
       const calibration=period.normalized?0:baselineMargin-base.margin;
       const profit=margin-activeOverhead-scenarioExtras-calibration;
       const variablePerSale=price*(1-rate/100-managerRate-historicRate)-fixed-materials;
@@ -352,10 +360,10 @@ function monthLoad(period,data,periodic){
         Math.max(0,(fixed+materials+(effectiveFixed+result)/qty)/(1-rate/100-managerRate-historicRate)):null;
       const same=qFor(base.profit);
       const materialLimit=qty>0?price*(1-rate/100-managerRate-historicRate)-fixed-effectiveFixed/qty:null;
-      details.push({base,price,revenue,qty,payout,other,materials,materialCost:materials*qty,margin,profit,incremental,baselineMargin,
+      details.push({base,offer,price,revenue,qty,payout,other,materials,materialCost:materials*qty,margin,profit,incremental,baselineMargin,
         payRate:rate/100, otherRate:managerRate+historicRate, fixedPay:fixed,percentPay,payPerSale,managerPerSale:price*managerRate,taxPerSale:price*taxRate,
         acquiringPerSale:price*acquiringRate,effectiveFixed,calibration,
-        assignedAd:rows.length===1?(num(options.ad)??0):null,
+        assignedAd:period.normalized?advertising:rows.length===1?(num(options.ad)??0):null,
         maxAd:Math.max(0,incremental-(rows.length===1?scenarioExtras-(num(options.ad)??0):0)),
         requiredIncrease:same==null?null:Math.max(0,same-base.observed),
         positiveQty:variablePerSale>0?Math.max(0,Math.floor(effectiveFixed/variablePerSale+1e-9)+1):null,
