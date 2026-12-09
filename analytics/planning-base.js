@@ -1,0 +1,62 @@
+/* Convert the normalized ledger, not the cash income list, into planning inputs. */
+(function(root){
+  const sum=(rows,f)=>rows.reduce((n,r)=>n+f(r),0);
+  function month(period,settings,catalog){
+    const p=period, H=p.load.plan, R=p.load.revenue;
+    const variableBasis=p.revenue;
+    const fees={manager:variableBasis?p.payroll.managerPercentPay/variableBasis:0,
+      tax:R?p.taxes/R:0,acquiring:R?(p.load.totals.percentage-p.taxes)/R:0};
+    const services=catalog.map(row=>{
+      const visits=new Set((row.entries??[]).map(e=>settings.visitLinks?.[e.id]??e.visitId??e.id));
+      const qty=visits.size||row.observed||0;
+      const masters=[...new Set((row.entries??[]).map(e=>e.master).filter(Boolean))];
+      const terms=settings.pricePlans?.[p.month]?.variants??{};
+      const term=terms[JSON.stringify([row.id,masters.length===1?masters[0]:''])]??row.term;
+      const group=settings.economicGroups?.[row.id];
+      const price=qty?row.revenue/qty:row.price??term?.reference??0;
+      const actualPay=qty?(row.payout??0)/qty:null;
+      const matches=term&&actualPay!=null&&Math.abs(actualPay-(term.fixed+price*term.rate/100))<.005;
+      const fixed=matches||!qty?term?.fixed??actualPay??0:actualPay;
+      const rate=matches||!qty?(term?.rate??0)/100:0;
+      const knownMaterial=row.materialsPerSale!=null||term?.material!=null;
+      return {id:row.id,name:row.name,category:row.category||'Без направления',master:masters.join(', ')||term?.master||'Не указан',
+        qty,price,fixed,rate,fees,materials:qty?(row.materials??row.bought??0)/qty:term?.material??row.materialsPerSale??0,
+        directFixed:0,group:group?.id,groupMode:group?.mode,minutes:row.duration,
+        unknownMaterial:!knownMaterial||row.missingMaterial,unknownPay:qty?row.payout==null:term?.fixed==null,
+        newPrice:term?.price??null,newTerms:term??null};
+    });
+    const serviceRevenue=sum(services,s=>s.qty*s.price);
+    const allocatedPay=sum(services,s=>s.qty*(s.fixed+s.price*s.rate));
+    const allocatedMaterials=sum(services,s=>s.qty*s.materials);
+    const outside={revenue:R-serviceRevenue,
+      costs:p.payroll.mastersTotal-allocatedPay+p.normalizedMaterials-allocatedMaterials+
+        p.payroll.cosmeticsTotal+p.load.totals.goods+p.load.totals.oneOff+p.load.totals.unknown+
+        p.payroll.managerPercentPay+p.load.totals.percentage-sum(services,s=>s.qty*s.price*(fees.manager+fees.tax+fees.acquiring))};
+    const expenses=[{name:'Общие платежи за вычетом периодических',amount:p.load.totals.common-p.load.coverage.paid},
+      {name:'Доля периодических платежей',amount:p.load.coverage.attributable},
+      {name:'Смены менеджера',amount:p.payroll.managerShiftPay},{name:'Уборка',amount:p.payroll.cleaningTotal}];
+    return {real:true,shift:{count:p.payroll.managerShifts,days:p.payroll.managerDaysInMonth,cost:p.payroll.managerShiftRate,rate:p.payroll.managerShifts?fees.manager/p.payroll.managerShifts:p.payroll.managerRevenuePercent/100/p.payroll.managerDaysInMonth},label:p.month+' · нормализованный месяц',services,fees,expenses,outside,cash:p.summary.netProfit,
+      note:'Кассовый остаток: '+p.summary.netProfit.toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽. Ниже — нормализованная модель. Несвязанные строки журнала используются как оценка числа визитов. Ставки расходов — по выбранной базе.'};
+  }
+  function average(months,requested){
+    if(!months.length)throw Error('Нет завершённых месяцев');
+    const n=months.length,last=months[n-1],byId=new Map();
+    for(const b of months)for(const s of b.services){
+      const rows=byId.get(s.id)??[];rows.push(s);byId.set(s.id,rows);
+    }
+    const services=Array.from(byId.values(),rows=>{
+      const s=rows.at(-1),q=sum(rows,r=>r.qty),rev=sum(rows,r=>r.qty*r.price);
+      if(!q)return {...s,qty:0};
+      const weightedFee=k=>rev?sum(rows,r=>r.qty*r.price*r.fees[k])/rev:0;
+      return {...s,qty:q/n,price:rev/q,fixed:sum(rows,r=>r.qty*(r.fixed+r.price*r.rate))/q,rate:0,
+        materials:sum(rows,r=>r.qty*r.materials)/q,fees:Object.fromEntries(Object.keys(last.fees).map(k=>[k,weightedFee(k)])),
+        unknownMaterial:rows.some(r=>r.qty&&r.unknownMaterial)};
+    });
+    const expenseNames=[...new Set(months.flatMap(b=>b.expenses.map(e=>e.name)))];
+    return {...last,shift:null,services,label:'Среднее за '+n+' завершённых мес. (запрошено '+requested+')',
+      expenses:expenseNames.map(name=>({name,amount:sum(months,b=>sum(b.expenses.filter(e=>e.name===name),e=>e.amount))/n})),
+      outside:{revenue:sum(months,b=>b.outside.revenue)/n,costs:sum(months,b=>b.outside.costs)/n},
+      note:'Выручка, расходы и объём усреднены по '+n+' завершённым месяцам. Выплаты и материалы взвешены по визитам. Дробный базовый объём сохраняется до изменения плана.'};
+  }
+  root.StudioPlanningBase={month,average};
+})(globalThis);

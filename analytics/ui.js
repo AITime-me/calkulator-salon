@@ -921,19 +921,87 @@
       const months=availableMonths();
       if (!state.month) state.month=months.filter(month=>month<today().slice(0,7)).at(-1)??months.at(-1)??'';
       if (!state.expenseMonth) state.expenseMonth=state.month;
-      const keepMaterialOpen=unit.querySelector('#sa-material-history')?.open;
-      if(scope!==scenarioScope()&&(state.month||state.demo))renderScenario(months);
+      if(!state.demo)renderExpenses(months);
+      if(document.getElementById('tab-btn-settings').getAttribute('aria-selected')==='true')renderArchives(months);
+      refreshPlanner(months);
+    }
+    let editor,host,signature='',config,activeMode;
+    const archived=document.createElement('details');
+    archived.innerHTML='<summary>Архив расчётов и проверка месяца</summary>';
+    const archiveHost=document.getElementById('tab-settings');
+    if(archiveHost){archiveHost.append(archived);archived.append(unit);}
+    function renderArchives(months){
+      state.demo=false;
       renderUnit(months);
       const review=unit.querySelector('#sa-month-review');
-      if(review)mountMonthReview(review,{period:monthData(),read:stored,save:store,format:cash,periodic:model.periodicExpenses});
+      if(review)mountMonthReview(review,{period:realPeriod(),read:stored,save:store,format:cash,periodic:model.periodicExpenses});
       const history=unit.querySelector('#sa-material-history');
-      if(history)history.ontoggle=()=>{
-        const body=history.querySelector('div');
-        if(history.open&&!body.children.length)mountMaterialReview(body,{period:monthData(),read:stored,save:store,format:cash});
-      };
-      if(history&&keepMaterialOpen)history.open=true;
-      if(!state.demo)renderExpenses(months);
-      if(state.month||state.demo)renderScenario(months);
+      if(history)history.ontoggle=()=>{if(history.open&&!history.querySelector('div').children.length)mountMaterialReview(history.querySelector('div'),{period:realPeriod(),read:stored,save:store,format:cash});};
+      for(const child of unit.querySelector('.sa-panel')?.children??[]){
+        if(child.tagName!=='DETAILS'&&!child.classList.contains('sa-head'))child.hidden=true;
+      }
+    }
+    const tabs={unit:'economy',model:'model',promotions:'offers'};
+    const selectionKey='profit-v3-selected-base';
+    function refreshPlanner(months){
+      const mode=document.querySelector('.tab-btn[aria-selected=true]')?.dataset.tab;
+      if(!tabs[mode])return;
+      const completed=months.filter(m=>m<today().slice(0,7)&&adapter.data().operations.some(e=>e.date?.startsWith(m)));
+      const offline=location.protocol==='file:';
+      const realMonths=offline?[]:completed;
+      const choices=[...realMonths.slice().reverse().map(m=>[m,m+' · студия']),
+        ...(realMonths.length?[['studio3','Среднее студии за 3 месяца'],['studio6','Среднее студии за 6 месяцев']]:[]),
+        ['nov','Учебный месяц'],['avg3','Учебное среднее · 3 мес.'],['avg6','Учебное среднее · 6 мес.'],['rise','Учебный RF: 1800 → 3300'],['custom','Собственный план']];
+      const previous=localStorage.getItem(selectionKey);
+      const choice=choices.some(([id])=>id===previous)?previous:choices[0][0];
+      const fingerprint=JSON.stringify([source.fetchedAt,completed,adapter.data().entries,adapter.data().operations,stored(),completed.map(m=>adapter.data().payroll(m))]);
+      if(!editor||signature!==fingerprint){
+        signature=fingerprint;
+        const cache=new Map();
+        const monthly=m=>{
+          if(!cache.has(m)){
+            const p=D.analyze(adapter,m,source,stored(),'normalized');
+            const settings=p.calculationInput().settings;
+            const historical=p.view(),ids=new Set(historical.filter(r=>r.observed).map(r=>r.id));
+            const catalog=[...historical.filter(r=>r.observed),...scenarioRows(p).filter(r=>r.noSales&&!ids.has(r.id))];
+            cache.set(m,StudioPlanningBase.month(p,settings,catalog));
+          }return cache.get(m);
+        };
+        const getBase=id=>{
+          if(realMonths.includes(id))return monthly(id);
+          if(id==='studio3'||id==='studio6'){const n=Number(id.slice(-1));return StudioPlanningBase.average(realMonths.slice(-n).map(monthly),n);}
+          if(id==='avg3'||id==='avg6')return ProfitCore.averageBase(Number(id.slice(-1)));
+          return id==='rise'?ProfitCore.riseBase():ProfitCore.demo();
+        };
+        const legacy=id=>{
+          if(!realMonths.includes(id))return null;
+          const raw=sessionStorage.getItem('studio-model:'+JSON.stringify([id,'studio']));
+          if(!raw)return null;
+          let old;try{old=JSON.parse(raw)}catch{return null}
+          const models={};
+          for(const [sid,v] of old.forms??[]){
+            const x={};for(const [key,source] of Object.entries({price:'price',regular:'count',fixed:'fixed',materials:'materials',ad:'advertising',size:'size',discount:'discount',target:'target'})){
+              if(v[source]!=null&&v[source]!==''&&Number.isFinite(Number(v[source])))x[key]=Number(v[source]);
+            }
+            x.payMode=v.payMode==='observed'?'fixed':v.payMode;if(v.rate!=null)x.rate=Number(v.rate)/100;
+            if(v.packageMode){x.mode='package';x.size=x.size??1;x.regular=Math.max(0,(x.regular??0)-(v.replaced??0)*x.size);x.packs=Number(v.replaced??0)+Number(v.added??0);}
+            models[sid]=x;
+          }
+          return {models,selected:old.focusedService,shifts:old.shifts,extra:Number(old.ad??0)+Number(old.extra??0)};
+        };
+        config={choice,choices,getBase,legacy,select:id=>localStorage.setItem(selectionKey,id),
+          key:id=>(!offline&&(realMonths.includes(id)||id.startsWith('studio')||id==='custom')?'salon-budget-planning-v3-':'anatomy-demo-v3-')+id,
+          navigate:next=>{
+            const id=Object.keys(tabs).find(k=>tabs[k]===next);
+            if(id&&activeMode!==id){activeMode=id;document.getElementById('tab-btn-'+id).click();}
+          }};
+        host?.remove();host=document.createElement('div');host.id='studio-planning';
+        activeMode=mode;
+        editor=window.mountProfitPlanner(host,config);
+      }
+      const panel=mode==='promotions'?document.getElementById('sa-offer-planner'):document.getElementById('tab-'+mode);
+      if(host.parentElement!==panel)panel.prepend(host);
+      if(activeMode!==mode||!host.dataset.started){activeMode=mode;editor.showTab(tabs[mode]);host.dataset.started='true';}
     }
 
     for (const panel of [unit,expenses,modelPanel,document.getElementById('sa-directory-tools')].filter(Boolean)) {
@@ -1175,12 +1243,8 @@
       panel.addEventListener('change',syncModel);
     }
     document.addEventListener('studio-mode',event=>{
-      const offer=event.detail==='promotions';
-      if(!offer&&event.detail!=='model')return;
-      const host=offer?document.getElementById('sa-offer-planner'):modelHome;
-      if(host&&modelPanel.parentElement!==host)host.append(modelPanel);
-      const selected=forms.get(focusedService);
-      if(selected&&Boolean(selected.packageMode)!==offer){selected.packageMode=offer;render();}
+      if(tabs[event.detail])refreshPlanner(availableMonths());
+      if(event.detail==='settings')renderArchives(availableMonths());
     });
     return render;
   }

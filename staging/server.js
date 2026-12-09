@@ -119,10 +119,10 @@ const syncJs = `(() => {
     }
   };
   ['setItem', 'removeItem', 'clear'].forEach(name => {
-    const original = localStorage[name].bind(localStorage);
-    localStorage[name] = (...args) => {
-      const out = original(...args);
-      if (!hydrating && (name === 'clear' || String(args[0]).startsWith(APP_PREFIX))) {
+    const original = Storage.prototype[name];
+    Storage.prototype[name] = function(...args) {
+      const out = original.apply(this,args);
+      if (this === localStorage && !hydrating && (name === 'clear' || String(args[0]).startsWith(APP_PREFIX))) {
         generation += 1;
         dirty = true;
         queueFlush();
@@ -151,6 +151,9 @@ http.createServer(async (req, res) => {
       }
     }
     const assets = {
+      '/analytics/planning-core.js': ['/app/analytics/planning-core.js','application/javascript'],
+      '/analytics/planning-editor.js': ['/app/analytics/planning-editor.js','application/javascript'],
+      '/analytics/planning-base.js': ['/app/analytics/planning-base.js','application/javascript'],
       '/analytics/core.js': ['/app/analytics/core.js','application/javascript'],
       '/analytics/profit.js': ['/app/analytics/profit.js','application/javascript'],
       '/analytics/decomposition.js': ['/app/analytics/decomposition.js','application/javascript'],

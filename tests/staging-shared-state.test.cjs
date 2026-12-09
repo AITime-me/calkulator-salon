@@ -43,7 +43,8 @@ class SharedState {
 const settle = () => new Promise(resolve => setImmediate(() => setImmediate(resolve)));
 
 function browser(server) {
-  const localStorage = new StorageMock();
+  class BrowserStorage extends StorageMock {}
+  const localStorage = new BrowserStorage();
   const intervals = [];
   const alerts = [];
   const location = { reloads: 0, replaced: 0, reload() { this.reloads += 1; }, replace() { this.replaced += 1; } };
@@ -52,7 +53,7 @@ function browser(server) {
     send() { this.status = 200; this.responseText = JSON.stringify(server.get()); }
   }
   const context = {
-    localStorage,
+    Storage: BrowserStorage, localStorage,
     XMLHttpRequest: Xhr,
     location,
     alert: message => alerts.push(message),
