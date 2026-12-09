@@ -138,6 +138,10 @@ function monthLoad(period,data,periodic){
   const mappings=data.recurringClasses??{};
   const suggested=row=>{
 
+    const description=normalize(row.description);
+    if(/материал/i.test(row.category)&&description==='расходники для салона')return 'common';
+    if(/материал/i.test(row.category)&&/косметика и салфетки.*ксении/u.test(description))return 'material';
+    if(/прочие/i.test(row.category)&&/подарок мастеру на день рождения|красная гелевая ручка/u.test(description))return 'oneOff';
     if(/налог|эквайринг/i.test(row.category))return 'percentage';
     if(row.category==='Косметика')return 'goods';
     if(/материал/i.test(row.category)){
@@ -159,10 +163,14 @@ function monthLoad(period,data,periodic){
   for(const row of expenses)totals[classify(row)]+=row.amount;
   const common=totals.common+period.payroll.managerShiftPay+period.payroll.cleaningTotal;
   const revenue=period.revenue+period.productRevenue;
+  const terms={...data.terms};
+  for(const row of period.input.operations){
+    if(terms[row.id]==null&&row.date?.startsWith('2026-11')&&row.amount===13252&&normalize(row.description)==='amocrm')terms[row.id]=6;
+  }
   const coverage=periodic(period.input.operations.filter(row=>row.type==='expense'&&classify(row)==='common'),
-    period.month,data.terms??{},Object.fromEntries(Object.entries(data.coverage??{}).map(([id,r])=>[id,{start:r.start}])));
+    period.month,terms,data.coverage??{});
   const plan=common-coverage.paid+coverage.attributable;
-  return {common,revenue,load:revenue>0?common/revenue:null,plan,totals,categories,labels,expenses,classify,classifications};
+  return {coverage,common,revenue,load:revenue>0?common/revenue:null,plan,totals,categories,labels,expenses,classify,classifications};
 }
 
   function analyze(adapter,month,source,settings,mode='historical') {
@@ -296,7 +304,9 @@ function monthLoad(period,data,periodic){
         source,settings:{...settings,monthReviews:undefined}})};
     if(normalized){
       const computed=view();
-      period.fullModelProfit-=sum(computed.map(r=>(r.materials??r.bought??0)-(r.bought??0)));
+      const materialAdjustment=sum(computed.map(r=>(r.materials??r.bought??0)-(r.bought??0)));
+      period.normalizedMaterials=all.supplies.paid+materialAdjustment;
+      period.fullModelProfit-=materialAdjustment;
       period.preliminary=without.length>0||all.entries.some(e=>!membership(e)&&num(monthTerms[key(e)])==null&&num(settings.costs?.[key(e)]?.materials)==null)||load.totals.unknown>0||computed.some(r=>r.observed&&r.materials==null);
     }
     period.materialHistory={start,poolUnits,poolCost,membership,inWindow,estimate};
@@ -364,7 +374,7 @@ function monthLoad(period,data,periodic){
         payRate:rate/100, otherRate:managerRate+historicRate, fixedPay:fixed,percentPay,payPerSale,managerPerSale:price*managerRate,taxPerSale:price*taxRate,
         acquiringPerSale:price*acquiringRate,effectiveFixed,calibration,
         assignedAd:period.normalized?advertising:rows.length===1?(num(options.ad)??0):null,
-        maxAd:Math.max(0,incremental-(rows.length===1?scenarioExtras-(num(options.ad)??0):0)),
+        maxAd:Math.max(0,margin-baselineMargin),
         requiredIncrease:same==null?null:Math.max(0,same-base.observed),
         positiveQty:variablePerSale>0?Math.max(0,Math.floor(effectiveFixed/variablePerSale+1e-9)+1):null,
         variablePerSale,variableCost:payout+other+materials*qty,hours:duration>0?duration*qty/60:null,
@@ -381,11 +391,29 @@ function monthLoad(period,data,periodic){
     const profit=(period.normalized?period.fullModelProfit:period.summary.netProfit)+profitDelta;
     const baseRevenue=period.normalized?period.load.revenue:period.summary.totalIncome;
     const revenue=baseRevenue+salesDelta;
-    return {details,profit,profitDelta,salesDelta,revenue,
-      forecastLoad:period.normalized?ratio(period.load.plan+fixedExtra+shiftDelta,revenue):null,
+    const serviceAds=sum(rows.map(r=>num(r.values.advertising)??0));
+    const commonAd=num(options.ad)??0;
+    const adLimit=Math.max(0,profitDelta+serviceAds+commonAd);
+    let expenses;
+    if(period.normalized){
+      const totals=period.load.totals;
+      expenses={
+        'Мастерам':period.payroll.mastersTotal+sum(details.map(r=>r.payout-r.base.payout)),
+        'Материалы':period.normalizedMaterials+sum(details.map(r=>r.materialCost-(r.base.materials??0))),
+        'Процент менеджера':manager.managerPercentPay+salesDelta*managerRate+(originalSales)*(managerRate-baselineRate),
+        'Налог, эквайринг и комиссии':totals.percentage+salesDelta*historicRate,
+        'Общие расходы базы':period.load.plan,'Изменение расходов на смены':shiftDelta,
+        'Дополнительные постоянные расходы':num(options.extra)??0,'Реклама услуг':serviceAds,'Общая реклама':commonAd,
+        'Товары и выплаты за товары':(totals.goods??0)+(manager.cosmeticsTotal??0),
+        'Разовые расходы':totals.oneOff??0,'Без классификации':totals.unknown??0
+      };
+    }
+    return {details,expenses,profit,profitDelta,salesDelta,revenue,contributionGain:marginDelta+serviceAds-extraManager,
+      remainingAd:Math.max(0,profitDelta),
+      forecastLoad:period.normalized?ratio(period.load.plan+(num(options.extra)??0)+shiftDelta,revenue):null,
       profitRate:ratio(profit,revenue),annual:profitDelta*12,
       managerPercent:(originalSales+salesDelta)*managerRate,shiftDelta,fixedExtra,historyRate:historicRate,
-      maxAd:Math.max(0,profitDelta+(num(options.ad)??0)),
+      maxAd:adLimit,
       hoursDelta:details.every(r=>r.hours!=null&&r.base.hours!=null)?sum(details.map(r=>r.hours-r.base.hours)):null,
       oldSales:sum(details.map(r=>r.base.revenue)),newSales:sum(details.map(r=>r.revenue)),
       variableDelta:sum(details.map(r=>r.variableCost-(r.base.revenue-r.baselineMargin)))+extraManager};

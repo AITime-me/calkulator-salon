@@ -52,3 +52,24 @@ test('discount on existing visits differs from new demand; fixed overhead is not
  assert.deepEqual(result,{unchanged:-800,extraContribution:1200,delta:300,maxAdvertising:400,required:3});
  assert.equal(E.offerDemand({...packageModel,contribution:-1},500,8,3,0).required,null);
 });
+
+test('RF advertising ceiling does not count selected advertising twice or depend on selection size',()=>{
+ const p=analyze();
+ Object.assign(p,{fullModelProfit:1500,revenue:50000,normalizedMaterials:1500});
+ Object.assign(p.load,{plan:15000,revenue:50000});p.load.totals.percentage=1000;
+ Object.assign(p.payroll,{mastersTotal:26000,managerPercentPay:5000});
+ const rf={base:{id:'rf',revenue:9000,payout:5400,materials:300,overhead:2700,observed:3,profit:-480},
+   values:{price:3000,count:5,materials:100,payMode:'percent',rate:60,advertising:1000}};
+ const velvet={base:{id:'v',revenue:15000,payout:6000,materials:1200,overhead:4500,observed:6,profit:1500},
+   values:{price:2500,count:6,materials:200,payMode:'fixed',fixed:1000}};
+ for(const rows of [[rf],[rf,velvet]]){
+   const r=D.scenario(p,rows);
+   assert.equal(r.contributionGain,1480);assert.equal(r.profitDelta,480);
+   assert.equal(r.maxAd,1480);assert.equal(r.remainingAd,480);
+   const costs=D.scenario(p,rows,{extra:200,ad:100});
+   assert.equal(costs.expenses['Реклама услуг'],1000);assert.equal(costs.expenses['Общая реклама'],100);
+   assert.equal(costs.expenses['Дополнительные постоянные расходы'],200);
+   assert.equal(costs.forecastLoad,15200/56000);
+   assert.equal(Object.values(costs.expenses).reduce((a,b)=>a+b,0),costs.revenue-costs.profit);
+ }
+});

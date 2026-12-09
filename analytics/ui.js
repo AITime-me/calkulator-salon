@@ -100,8 +100,8 @@
           entries:[{master}],training:true};
       });
       return {...real,normalized:true,preliminary:false,fullModelProfit:1500,revenue:50000,serviceRevenue:50000,
-        overhead:15000,variable:1000,taxes:600,acquiring:400,load:{plan:15000,revenue:50000,totals:{percentage:1000}},
-        payroll:{managerDaysInMonth:30,managerShifts:1,managerShiftRate:6000,managerPercentPay:5000},
+        normalizedMaterials:1500,overhead:15000,variable:1000,taxes:600,acquiring:400,load:{plan:15000,revenue:50000,totals:{percentage:1000}},
+        payroll:{mastersTotal:26000,managerDaysInMonth:30,managerShifts:1,managerShiftRate:6000,managerPercentPay:5000},
         entries:[],index:{ids:new Map(services.map(s=>[s.id,s]))},view:()=>services};
     }
     function datasetControl(){
@@ -160,6 +160,11 @@
     }
 
     function bars(title,rows,key,format,kind='plain') {
+      if(kind==='profit'){
+        if(key==='perHour'&&!rows.some(r=>r.perHour!=null))key='profit';
+        format=key==='profitRatio'?percent:signed;
+        title=rankLabels[key]+' · рейтинг услуг';
+      }
       const selection=rows.filter(r=>r[key]!=null&&(kind!=='materials'||r.observed>0)).sort((a,b)=>b[key]-a[key]);
       const expanded=kind==='profit'?state.allRank:kind==='materials'&&state.allMaterials;
       const limit=kind==='profit'?8:6;
@@ -170,7 +175,7 @@
       const dual=shown.some(r=>r[key]<0)&&shown.some(r=>r[key]>=0);
       return '<section class="sa-block"><div class="sa-block-head"><h3>'+title+'</h3>'+
         (kind==='profit'?'<div class="sa-switch" role="group" aria-label="Показатель рейтинга">'+
-          Object.entries(rankLabels).map(([id,label])=>'<button data-rank="'+id+'" aria-pressed="'+(state.rank===id)+'">'+label+'</button>').join('')+'</div>':'')+
+          Object.entries(rankLabels).filter(([id])=>id!=='perHour'||rows.some(r=>r.perHour!=null)).map(([id,label])=>'<button data-rank="'+id+'" aria-pressed="'+(key===id)+'">'+label+'</button>').join('')+'</div>':'')+
         '</div><div class="sa-bar-list'+(dual?' sa-dual':'')+'">'+shown.map(row=>{
           const value=row[key];
           const meta=kind==='profit'?number(row.observed)+' записей · '+cash(row.revenue):
@@ -216,15 +221,24 @@
     }
 
     function loadCard(p) {
-      const saved=stored();
-      const closed=saved.monthReviews?.[p.month]?.at(-1);
-      const {common,plan,revenue,totals}=closed?.locked?closed:p.load;
-      return '<details class="sa-note"><summary>Общая расходная нагрузка · '+percent(core.ratio(plan,revenue))+'</summary>'+
-        metrics([['Оплачено по кассе за месяц',cash(p.summary.totalWithRent)],['Ведомость услуг и товары',cash(revenue)],
-          ['После распределения известных периодических оплат',cash(plan)],['Нормализованный коэффициент',percent(core.ratio(plan,revenue))]])+
-        '<p>Расходы без категории: '+cash(totals.unknown)+
-        '. Разница начисленного и проведённого ФОТ: '+signed(p.postedDifference)+
-        '. Касса услуг минус ведомость: '+signed(p.revenueDifference)+'.</p></details>';
+      const {plan,revenue,totals,coverage}=p.load;
+      const lines=state.demo?[['Смены менеджера',6000],['Уборка',4000],['Коммунальные',2400],['Сервисы',1800],['Связь',800]]:
+        [['Общие платежи месяца',totals.common],['Смены менеджера',p.payroll.managerShiftPay],['Уборка',p.payroll.cleaningTotal],
+         ['Снять платежи за несколько месяцев',-coverage.paid],['Доля периодических платежей месяца',coverage.attributable]];
+      return '<section class="sa-block"><h3>Общая расходная нагрузка</h3>'+metrics([['Общие расходы за месяц',cash(plan)],['Базовая выручка',cash(revenue)],['Коэффициент нагрузки',percent(core.ratio(plan,revenue))]])+
+        '<details><summary>Состав и формула</summary>'+metrics(lines.map(([k,v])=>[k,cash(v)]))+
+        '<p>Общие расходы / базовая выручка: '+cash(plan)+' / '+cash(revenue)+' = '+percent(core.ratio(plan,revenue))+'. Процентные расходы сюда не входят.</p></details></section>';
+    }
+    function costBreakdown(expenses){
+      return '<section class="sa-block"><h3>Куда уходят деньги</h3>'+metrics(Object.entries(expenses).filter(([,v])=>v!==0).map(([k,v])=>[k,cash(v)]))+'</section>';
+    }
+    function scenarioRankRow(r){
+      return {...r.base,profit:r.profit,count:r.qty,observed:r.qty,revenue:r.revenue,perSale:r.unit,margin:r.margin,
+        profitRatio:core.ratio(r.profit,r.revenue),perHour:r.hour,hours:r.hours,costUnit:core.ratio(r.revenue-r.profit,r.qty),check:core.ratio(r.revenue,r.qty)};
+    }
+    function rememberCatalog(){
+      const section=unit.querySelector('#sa-units-table');
+      section.ontoggle=()=>{if(section.isConnected)state.tableOpen=section.open;};
     }
 
     function directionRanking(rows){
@@ -243,23 +257,19 @@
     function renderUnit(months) {
       if(state.demo){
         const p=monthData(),base=p.view();
-        const result=D.scenario(p,base.map(row=>({base:row,values:forms.get(row.id)??initial(row)})),{extra:state.extra,ad:state.ad});
+        const result=D.scenario(p,base.map(row=>({base:row,values:forms.get(row.id)??initial(row)})),{extra:state.extra,ad:state.ad,shifts:state.shifts});
         const after=state.after&&result;
-        const rows=after?result.details.map(r=>({...r.base,profit:r.profit,count:r.qty,revenue:r.revenue})):base;
+        const rows=after?result.details.map(scenarioRankRow):base;
         const revenue=after?result.revenue:50000,profit=after?result.profit:1500;
         unit.innerHTML='<section class="card sa-panel"><div class="sa-head"><h2>Экономика услуг · учебный месяц</h2>'+datasetControl()+
           '<button class="sa-button" data-after>'+ (after?'Вернуться к базе':'После изменений')+'</button></div>'+
           metrics([['Выручка',cash(revenue)],['Расходы',cash(revenue-profit)],['Прибыль',cash(profit)],['Рентабельность',percent(core.ratio(profit,revenue))]])+
-          '<div class="sa-charts"><section><h3>Куда уходят деньги</h3>'+metrics([
-            ['Мастерам',cash(after?core.sum(result.details.map(r=>r.payout)):26000)],
-            ['Материалы',cash(after?core.sum(result.details.map(r=>r.materialCost)):1500)],
-            ['Процентные расходы',cash(revenue*.12)],['Общие расходы',cash(15000+(after?Number(state.extra??0):0))]
-          ])+'</section><details><summary>Общие расходы студии · 15 000 ₽</summary>Смены менеджера 6 000 ₽, уборка 4 000 ₽, коммунальные 2 400 ₽, сервисы 1 800 ₽, связь 800 ₽. Норматив: 15 000 / 50 000 = 30%.</details></div>'+
-          '<div class="sa-charts">'+bars('Прибыль по услугам',rows,'profit',signed,'profit')+bars('Посещения',rows,'count',number)+'</div>'+
-          '<h3>Все услуги</h3><div class="sa-table-wrap"><table><thead><tr><th>Услуга</th><th>Посещения</th><th>Чек</th><th>Себестоимость / визит</th><th>Прибыль / визит</th><th>Рентабельность</th><th>Прибыль за месяц</th></tr></thead><tbody>'+
+          '<div class="sa-charts">'+costBreakdown(after?result.expenses:{'Мастерам':26000,'Материалы':1500,'Процентные расходы':6000,'Общие расходы базы':15000})+loadCard(p)+'</div>'+
+          '<div class="sa-charts">'+bars('Прибыль по услугам',rows,state.rank,signed,'profit')+bars('Посещения',rows,'count',number)+'</div>'+
+          '<details id="sa-units-table"'+(state.tableOpen?' open':'')+'><summary>Все услуги · '+rows.length+'</summary><div class="sa-table-wrap"><table><thead><tr><th>Услуга</th><th>Посещения</th><th>Чек</th><th>Себестоимость / визит</th><th>Прибыль / визит</th><th>Рентабельность</th><th>Прибыль за месяц</th></tr></thead><tbody>'+
           rows.map(r=>'<tr><th><button class="sa-link" data-scenario-service="'+escape(r.id)+'">'+escape(r.name)+'</button></th>'+
-            [r.count,cash(core.ratio(r.revenue,r.count)),cash(core.ratio(r.revenue-r.profit,r.count)),cash(core.ratio(r.profit,r.count)),percent(core.ratio(r.profit,r.revenue)),classValue(r.profit)].map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div></section>';
-        return;
+            [r.count,cash(core.ratio(r.revenue,r.count)),cash(core.ratio(r.revenue-r.profit,r.count)),cash(core.ratio(r.profit,r.count)),percent(core.ratio(r.profit,r.revenue)),classValue(r.profit)].map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div></details></section>';
+        rememberCatalog();return;
       }
       if(!months.length){unit.innerHTML=datasetControl()+'<p>Нет данных за месяц.</p>';return;}
       const p=realPeriod(),all=p.view();
@@ -269,8 +279,7 @@
       const changes=new Map((forecast?.details??[]).map(r=>[r.base.id,r]));
       const rows=baselineRows.map(base=>{
         const r=changes.get(base.id);
-        return r?{...base,observed:r.qty,count:r.qty,revenue:r.revenue,profit:r.profit,perSale:r.unit,
-          profitRatio:core.ratio(r.profit,r.revenue),costUnit:core.ratio(r.revenue-r.profit,r.qty),check:core.ratio(r.revenue,r.qty)}:base;
+        return r?scenarioRankRow(r):base;
       });
       const previous=D.actualPeriod(adapter,core.shiftMonth(state.month,-1));
       const masters=[...new Map(p.entries.map(e=>[masterKey(e.master),e.master])).entries()].filter(([k])=>k).sort((a,b)=>a[1].localeCompare(b[1],'ru'));
@@ -284,16 +293,17 @@
         field('Категория','<select data-field="category">'+option('','Все категории',state.category)+categories.map(x=>option(x,x,state.category)).join('')+'</select></div></div>')+
         '<button class="sa-button" data-after>'+ (state.after?'Показать кассовый факт':'После изменений')+'</button>'+
         (state.after?(forecast?'<h3>Сценарий · нормализованная экономика</h3>'+metrics([['Выручка',cash(forecast.revenue)],['Расходы',cash(forecast.revenue-forecast.profit)],['Прибыль',cash(forecast.profit)],['Рентабельность',percent(forecast.profitRate)]]):'<p>Заполните недостающие параметры сценария.</p>'):'<h3>Кассовый факт</h3>'+summaryCards(p,previous))+(state.master||state.category?'<p class="sa-muted">Сводка относится ко всей студии. Фильтр применён к услугам ниже.</p>':'')+
-        '<div class="sa-charts"><div><small>Кассовый факт</small>'+moneyMap(p)+'</div>'+loadCard(p)+'</div><details class="sa-note"><summary>Проверка данных</summary><div id="sa-month-review"></div></details><details class="sa-note"><summary>Настройки месяца</summary><div id="sa-month-archive"></div></details><details class="sa-note" id="sa-material-history"><summary>Расчёт стоимости материалов</summary><div></div></details>'+bars('Расчётная прибыль после распределения всех затрат',rows,state.rank,state.rank==='profitRatio'?percent:signed,'profit')+
+        '<div class="sa-charts">'+(forecast?costBreakdown(forecast.expenses):'<div><small>Кассовый факт</small>'+moneyMap(p)+'</div>')+loadCard(p)+'</div><details class="sa-note"><summary>Проверка данных</summary><div id="sa-month-review"></div></details><details class="sa-note"><summary>Настройки месяца</summary><div id="sa-month-archive"></div></details><details class="sa-note" id="sa-material-history"><summary>Расчёт стоимости материалов</summary><div></div></details>'+bars('Расчётная прибыль после распределения всех затрат',rows,state.rank,state.rank==='profitRatio'?percent:signed,'profit')+
         bars('Предельная стоимость материалов на процедуру',rows,'limit',signed,'materials')+
         '<div class="sa-charts">'+(rows.some(r=>r.count>0)?bars('Завершённые визиты',rows,'count',number):'')+(rows.some(r=>r.hours>0)?bars('Занятое время, часов',rows,'hours',number):'')+
         (rows.some(r=>r.perHour!=null)?bars('Расчётная прибыль на час',rows,'perHour',signed):'')+'</div>'+(p.preliminary?'':growth(rows,p))+
-        directionRanking(rows)+'<div id="sa-service-detail"></div><details class="sa-note" id="sa-units-table"'+(state.tableOpen?' open':'')+'><summary>Подробная таблица услуг</summary><div class="sa-filters"><label>Название<input type="search" id="sa-unit-search"></label><label>Прибыльность<select id="sa-unit-profit"><option value="">Все</option><option value="positive">С прибылью</option><option value="negative">С убытком</option><option value="unknown">Недостаточно данных</option><option value="zero">Без прибыли</option></select></label></div>'+
+        directionRanking(rows)+'<div id="sa-service-detail"></div><details class="sa-note" id="sa-units-table"'+(state.tableOpen?' open':'')+'><summary>Все услуги · '+table.length+'</summary><div class="sa-filters"><label>Название<input type="search" id="sa-unit-search"></label><label>Прибыльность<select id="sa-unit-profit"><option value="">Все</option><option value="positive">С прибылью</option><option value="negative">С убытком</option><option value="unknown">Недостаточно данных</option><option value="zero">Без прибыли</option></select></label></div>'+
         '<div class="sa-table-wrap" role="region" tabindex="0" aria-label="Таблица экономики услуг"><table><thead><tr>'+
         [['Услуга','name'],['Количество','observed'],['Цена','check'],['Себестоимость','costUnit'],
           ['Прибыль с процедуры','perSale'],['Рентабельность','profitRatio'],['Минимальный чек','minPrice'],['Прибыль за месяц','profit']]
           .map(([label,key])=>col(label,key,'unit')).join('')+'</tr></thead><tbody>'+
         '</tbody></table></div><div class="sa-pager"><span role="status"></span><button type="button" data-prev>Назад</button><button type="button" data-next>Далее</button></div></details></section>';
+      rememberCatalog();
       const search=unit.querySelector('#sa-unit-search'),filter=unit.querySelector('#sa-unit-profit');
       search.value=state.query??'';filter.value=state.outcome??'';
       const pager=unit.querySelector('.sa-pager');
@@ -657,8 +667,12 @@
       updateMarkup(panel,comparison+'<section class="sa-block"><h3>Итог по студии</h3><p>Прибыль рассчитана с учётом выбранных изменений.</p>'+
         metrics([[activePeriod.preliminary?'Предварительная модель студии':'Прибыль студии по модели',cash(result.profit)],['Изменение прибыли студии',classValue(result.profitDelta)],
           ['Прогноз рентабельности',percent(result.profitRate)],['Общие расходы в прогнозной выручке',percent(result.forecastLoad)]])+
+        metrics([
+        ['Базовая нагрузка',percent(core.ratio(period.load.plan,period.load.revenue))],['Прогнозная нагрузка',percent(result.forecastLoad)],
+        ['Дополнительный маржинальный доход',signed(result.contributionGain)],['Совокупный рекламный бюджет до потери базовой прибыли',cash(result.maxAd)],['Оставшийся рекламный бюджет',cash(result.remainingAd)]
+        ])+
         metrics([['Выручка студии до изменений',cash(result.revenue-result.salesDelta)],['Выручка студии по сценарию',cash(result.revenue)],['Изменение всех расходов студии',signed(result.salesDelta-result.profitDelta)],['Расходы студии по сценарию',cash(result.revenue-result.profit)]])+
-        (groups.length>1?'<p>Общий рекламный бюджет и другие дополнительные расходы ('+cash(result.fixedExtra)+
+        (chosen.length>1?'<p>Общий рекламный бюджет и другие дополнительные расходы ('+cash(result.fixedExtra)+
           ') учтены один раз в прогнозе студии, а не распределены по услугам. Общий предел рекламы: '+cash(result.maxAd)+'.</p>':'')+
         '</section>');
     }
