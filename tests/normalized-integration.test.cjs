@@ -45,3 +45,10 @@ test('missing purchases do not imply zero; trial material cost permits pricing w
  assert.equal(forecast.details[0].materialCost,150);assert.equal(forecast.details[0].profit,2150);
  assert.equal(base.materials,null);
 });
+test('discount on existing visits differs from new demand; fixed overhead is not an incremental saving',()=>{
+ const E=require('../analytics/economics-v2');
+ const packageModel=E.unit({price:900,fixed:400,material:100,overhead:300,rate:0,otherRate:0});
+ const result=E.offerDemand(packageModel,500,8,3,100);
+ assert.deepEqual(result,{unchanged:-800,extraContribution:1200,delta:300,maxAdvertising:400,required:3});
+ assert.equal(E.offerDemand({...packageModel,contribution:-1},500,8,3,0).required,null);
+});

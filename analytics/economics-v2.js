@@ -86,6 +86,18 @@ const StudioEconomicsV2 = (() => {
       overhead:overheadPerUnit*units+overheadPerVisit*visits});
   }
 
+  // Compare completed offers only. Money received in advance is not earned revenue.
+  function offerDemand(offer,fullPriceContribution,existing,extra,advertising){
+    if(offer.status!=='calculated'||!Number.isFinite(fullPriceContribution)||
+      ![existing,extra].every(n=>Number.isInteger(n)&&n>=0)||!known(advertising))return null;
+    const unchanged=existing*(offer.contribution-fullPriceContribution);
+    const beforeAdvertising=unchanged+extra*offer.contribution;
+    const deficit=advertising-unchanged;
+    return {unchanged,extraContribution:extra*offer.contribution,delta:beforeAdvertising-advertising,
+      maxAdvertising:beforeAdvertising>=0?beforeAdvertising:null,
+      required: deficit<=0?0:offer.contribution>0?Math.ceil(deficit/offer.contribution-1e-10):null};
+  }
+
   function termsFor(versions,{serviceId,masterId,agreedAt,versionId}) {
     if (!versionId && !agreedAt) return {status:'unknown'};
     const matches=versions.filter(v=>v.serviceId===serviceId && (!v.masterId||v.masterId===masterId) &&
@@ -158,6 +170,6 @@ const StudioEconomicsV2 = (() => {
       remainingCost:available,perUnit:available/remaining};
   }
 
-  return {unit,target,business,materialEstimate,distribute,recognizeCourse,offer,termsFor,allocationByGroup,cashBridge,comparePlans,materialPool};
+  return {unit,target,business,materialEstimate,distribute,recognizeCourse,offer,offerDemand,termsFor,allocationByGroup,cashBridge,comparePlans,materialPool};
 })();
 if (typeof module !== 'undefined') module.exports = StudioEconomicsV2;

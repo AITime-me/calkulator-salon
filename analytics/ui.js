@@ -35,6 +35,11 @@
     let workbookScript = null;
     let sourceRequestedAt = 0;
     const forms = new Map();
+    let focusedService,scope;
+    const scenarioScope=()=>JSON.stringify([state.month,state.master,state.category]);
+    function persistScenario(){
+      if(scope)sessionStorage.setItem('studio-model:'+scope,JSON.stringify({forms:[...forms],focusedService,ad:state.ad,extra:state.extra,shifts:state.shifts}));
+    }
 
     function stored() {
       try { return JSON.parse(localStorage.getItem(serviceKey)) || {}; }
@@ -202,8 +207,10 @@
       const p=monthData(), rows=p.view(state.master,state.category), all=p.view();
       const previous=D.actualPeriod(adapter,core.shiftMonth(state.month,-1));
       const masters=[...new Map(p.entries.map(e=>[masterKey(e.master),e.master])).entries()].filter(([k])=>k).sort((a,b)=>a[1].localeCompare(b[1],'ru'));
-      const categories=[...new Set(all.map(row=>row.category))].sort();
-      const table=sortRows(rows,'unit');
+      const knownIds=new Set(all.map(row=>row.id));
+      const catalogOnly=source.services.filter(r=>r.active!==false&&!knownIds.has(r.id)).map(r=>({...r,check:r.price,observed:0}));
+      const categories=[...new Set([...all,...catalogOnly].map(row=>row.category).filter(Boolean))].sort();
+      const table=sortRows([...rows,...(state.master?[]:catalogOnly.filter(r=>!state.category||state.category===r.category))],'unit');
       unit.innerHTML='<section class="card sa-panel"><div class="sa-head"><div><h2>Экономика услуг</h2></div>'+
         '<div class="sa-filters">'+field('Месяц','<select data-field="month">'+monthOptions(months,state.month)+'</select>')+
         field('Мастер','<select data-field="master">'+option('','Все мастера',state.master)+masters.map(([id,name])=>option(id,name,state.master)).join('')+'</select>')+
@@ -213,15 +220,18 @@
         bars('Предельная стоимость материалов на процедуру',rows,'limit',signed,'materials')+
         '<div class="sa-charts">'+(rows.some(r=>r.count>0)?bars('Завершённые визиты',rows,'count',number):'')+(rows.some(r=>r.hours>0)?bars('Занятое время, часов',rows,'hours',number):'')+
         (rows.some(r=>r.perHour!=null)?bars('Расчётная прибыль на час',rows,'perHour',signed):'')+'</div>'+(p.preliminary?'':growth(rows,p))+
-        '<div id="sa-service-detail"></div><details class="sa-note" id="sa-units-table"'+(state.tableOpen?' open':'')+'><summary>Подробная таблица услуг</summary>'+
+        '<div id="sa-service-detail"></div><details class="sa-note" id="sa-units-table"'+(state.tableOpen?' open':'')+'><summary>Подробная таблица услуг</summary><div class="sa-filters"><label>Название<input type="search" id="sa-unit-search"></label><label>Прибыльность<select id="sa-unit-profit"><option value="">Все</option><option value="positive">С прибылью</option><option value="negative">С убытком</option><option value="unknown">Недостаточно данных</option><option value="zero">Без прибыли</option></select></label></div>'+
         '<div class="sa-table-wrap" role="region" tabindex="0" aria-label="Таблица экономики услуг"><table><thead><tr>'+
         [['Услуга','name'],['Количество','observed'],['Цена','check'],['Себестоимость','costUnit'],
           ['Прибыль с процедуры','perSale'],['Рентабельность','profitRatio'],['Минимальный чек','minPrice'],['Прибыль за месяц','profit']]
           .map(([label,key])=>col(label,key,'unit')).join('')+'</tr></thead><tbody>'+
-        table.map(row=>'<tr><th><button class="sa-link" data-service="'+escape(row.id)+'">'+escape(row.name)+'</button></th>'+
+        table.map(row=>'<tr data-outcome="'+(row.profit==null?'unknown':row.profit>0?'positive':row.profit<0?'negative':'zero')+'"><th><button class="sa-link" data-service="'+escape(row.id)+'">'+escape(row.name)+'</button> <button class="sa-link" data-scenario-service="'+escape(row.id)+'">Модель</button></th>'+
           [number(row.observed),cash(row.check),cash(row.costUnit),signed(row.perSale),percent(row.profitRatio),cash(row.minPrice),signed(row.profit)]
             .map(value=>'<td>'+value+'</td>').join('')+'</tr>').join('')+'</tbody></table></div></details>'+
         '</section>';
+      const search=unit.querySelector('#sa-unit-search'),filter=unit.querySelector('#sa-unit-profit');
+      const filterRows=()=>{for(const tr of unit.querySelectorAll('tr[data-outcome]'))tr.hidden=!tr.querySelector('[data-service]').textContent.toLocaleLowerCase('ru').includes(search.value.trim().toLocaleLowerCase('ru'))||(filter.value&&filter.value!==tr.dataset.outcome);};
+      search.value=state.query??'';filter.value=state.outcome??'';filterRows();search.oninput=()=>{state.query=search.value;filterRows();};filter.onchange=()=>{state.outcome=filter.value;filterRows();};
       const directory=document.getElementById('sa-directory-tools');
       const directoryRows=[...p.index.ids.values()];
       const selectedCost=directoryRows.find(item=>item.id===state.editCost)??directoryRows[0];
@@ -269,6 +279,27 @@
           field('Сопоставить название из журнала','<select name="target" required><option value="">Выберите точную услугу</option>'+
           [...p.index.ids.values()].filter(item=>!item.id.startsWith('directory:')).map(item=>option(item.id,item.name,'')).join('')+'</select>')+
           '<button class="sa-button">Подтвердить сопоставление</button></form>':'')+'</section>';
+      if(!row.observed||row.payout==null||row.overhead==null)return;
+      const values=forms.get(row.id)??initial(row);
+      const controls=document.createElement('div');
+      controls.innerHTML='<div class="sa-sliders"><label class="sa-slider"><span>Процедур за месяц</span><input type="number" min="0" step="1"><input type="range" min="0" step="1"></label></div><div data-quick-result></div>';
+      box.querySelector('section').append(controls);
+      const [amount,slider]=controls.querySelectorAll('input');
+      const refresh=()=>{
+        amount.value=values.count;slider.value=values.count;
+        const choices=new Map(forms);choices.set(row.id,values);
+        const rows=new Map(p.view(state.master,state.category).map(r=>[r.id,r]));
+        const result=D.scenario(p,[...choices].filter(([id])=>rows.has(id)).map(([id,v])=>({base:rows.get(id),values:v})),{ad:state.ad,extra:state.extra,shifts:state.shifts});
+        const r=result?.details.find(r=>r.base.id===row.id);if(!r)return;
+        controls.querySelector('[data-quick-result]').innerHTML=metrics([['Выручка',cash(r.revenue)],['Мастеру',cash(r.payout)],['Материалы'+(row.missingMaterial?' · оценка':''),cash(r.materialCost)],['Процентные расходы',cash(r.other)],['Общие расходы на процедуру',cash(core.ratio(row.overhead,r.qty))],['Дополнительные постоянные расходы',cash(r.effectiveFixed-row.overhead)],['Себестоимость процедуры',cash(core.ratio(r.revenue-r.profit,r.qty))],['Прибыль с процедуры',signed(r.unit)],['Прибыль услуги за месяц',signed(r.profit)],['Рентабельность',percent(core.ratio(r.profit,r.revenue))],['Изменение прибыли студии',signed(result.profitDelta)]]);
+      };
+      slider.max=Math.max(100,values.count);
+      controls.oninput=event=>{
+        const value=event.target.valueAsNumber;if(!Number.isInteger(value)||value<0)return;
+        slider.max=Math.max(Number(slider.max),value);values.count=value;forms.set(row.id,values);focusedService=row.id;refresh();
+        renderScenario(availableMonths());
+      };
+      refresh();
     }
 
     function initial(row) {
@@ -318,12 +349,20 @@
     function renderScenario(months) {
       const p=monthData();
       const rows=p.view(state.master,state.category).filter(row=>row.observed>0&&row.payout!=null&&row.overhead!=null);
+      if(scope!==scenarioScope()){
+        scope=scenarioScope();forms.clear();focusedService=null;
+        try{
+          const saved=JSON.parse(sessionStorage.getItem('studio-model:'+scope));
+          if(saved){for(const [id,v] of saved.forms)forms.set(id,v);focusedService=saved.focusedService;Object.assign(state,{ad:saved.ad,extra:saved.extra,shifts:saved.shifts});}
+        }catch{}
+      }
       const data=new Map(rows.map(r=>[r.id,r]));
       for(const id of forms.keys())if(!data.has(id))forms.delete(id);
       if(!forms.size&&rows.length) {
         const first=[...rows].sort((a,b)=>b.revenue-a.revenue)[0];
         forms.set(first.id,initial(first));
       }
+      if(!forms.has(focusedService))focusedService=forms.keys().next().value;
       const control=(label,key,value,step=1)=>field(label,'<input type="number" data-global="'+key+'" min="0" step="'+step+'" value="'+escape(value)+'">');
       const slider=(label,key,value,baseline,step,{minimum=step,cap=null,global=false,inputMin=0,rangeMin=0}={})=>{
         const parsed=core.num(value);
@@ -342,8 +381,8 @@
       modelPanel.innerHTML='<section class="card sa-panel"><div class="sa-head"><h2>Моделирование цены и продаж</h2>'+
         field('Месяц','<select data-field="month">'+monthOptions(months,state.month)+'</select>')+'</div>'+
         (state.master||state.category?'<p class="sa-muted">Срез из «Экономики услуг»: '+escape(state.master||'все мастера')+' · '+escape(state.category||'все категории')+'.</p>':'')+
-        '<div class="sa-filters">'+field('Добавить услугу','<select id="sa-scenario-add"><option value="">Выберите услугу</option>'+
-          [...rows].sort((a,b)=>a.name.localeCompare(b.name,'ru')).filter(row=>!forms.has(row.id)).map(row=>option(row.id,row.name,'')).join('')+
+        '<div class="sa-filters">'+field('Выбрать услугу','<select id="sa-scenario-add"><option value="">Выберите услугу</option>'+
+          [...rows].sort((a,b)=>a.name.localeCompare(b.name,'ru')).map(row=>option(row.id,row.name,focusedService)).join('')+
           '<optgroup label="Расчёт цены по справочнику">'+catalog.filter(row=>row.active!==false&&!data.has(row.id))
             .map(row=>option('catalog:'+row.id,row.name,'')).join('')+'</optgroup></select>')+
           '<button type="button" class="sa-button sa-subtle" data-reset>Сбросить сценарий</button></div>'+
@@ -351,7 +390,7 @@
           slider('Дополнительная реклама, ₽','ad',state.ad??0,p.serviceRevenue*.04,500,{global:true})+
           control('Смены менеджера','shifts',state.shifts??p.payroll.managerShifts)+
           slider('Доп. постоянные расходы, ₽','extra',state.extra??0,500,100,{global:true})+'</div></details>'+
-        [...forms.entries()].map(([id,values])=>{
+        [...forms.entries()].filter(([id])=>id===focusedService).map(([id,values])=>{
           const row=data.get(id);
           return '<fieldset class="sa-model-row" data-model-id="'+escape(id)+'"><legend>'+escape(row.name)+'</legend>'+
             '<div class="sa-base-line">База: '+cash(row.check)+' средняя цена · прайс '+(row.price!=null?cash(row.price):row.priceFrom!=null?'от '+cash(row.priceFrom):'—')+
@@ -367,7 +406,7 @@
             '</div><div class="sa-sliders">'+slider('Процент мастера','rate',values.rate,0,1,{cap:100})+
             slider('Выплата мастеру, ₽','fixed',values.fixed,500,10)+
             slider('Длительность, мин','duration',values.duration,60,5,{inputMin:1,rangeMin:1})+'</div><p class="sa-muted" data-pay-info></p>'+
-            '<div data-model-result></div>'+
+            '<button type="button" class="sa-button" data-offer-service="'+escape(id)+'">Рассчитать скидку или курс</button><div data-model-result></div>'+
             (forms.size>1?'<button class="sa-button sa-subtle" type="button" data-remove-scenario="'+escape(id)+'">Убрать из сценария</button>':'')+
             '</fieldset>';
         }).join('')+
@@ -383,11 +422,11 @@
       if(prepared.included||!comparison[state.month])comparison[state.month]=prepared;
       mountBusinessComparison(modelPanel.querySelector('[data-business-comparison]'),comparison,state.month);
       const planner={catalog,observations:p.view(),otherRate:core.ratio(p.variable,p.revenue),
-        month:state.month,read:stored,save:store,referenceLoad:(()=>{const base=p.load;return core.ratio(base.plan,base.revenue);})()};
+        openService:id=>addScenario(id,true),scenarioValues:id=>forms.get(id),month:state.month,read:stored,save:store,referenceLoad:(()=>{const base=p.load;return core.ratio(base.plan,base.revenue);})()};
       mountPricePlanner(modelPanel.querySelector('[data-price-planner]'),planner);
       const offerPanel=document.getElementById('sa-offer-planner');
       if(offerPanel)mountPricePlanner(offerPanel,planner);
-      activePeriod=p;activeRows=data;updateScenario(p,data);
+      activePeriod=p;activeRows=data;updateScenario(p,data);persistScenario();
     }
 
     // Keep controls and expanded details mounted during a drag. Only patch the
@@ -426,14 +465,16 @@
         for(const group of groups)group.querySelector('[data-model-result]').replaceChildren();
         return;
       }
-      for(const [index,row] of result.details.entries()){
-        const slot=groups[index].querySelector('[data-model-result]');
+      for(const group of groups){
+        const row=result.details.find(r=>r.base.id===group.dataset.modelId);if(!row)continue;
+        const slot=group.querySelector('[data-model-result]');
         updateMarkup(slot,modelEconomics(row,result)+volumeChart(row)+modelBounds(row));
       }
-      updateMarkup(panel,'<section class="sa-block"><h3>Итог по студии</h3><p>Прибыль рассчитана с учётом выбранных изменений.</p>'+
+      const comparison=result.details.length<2?'':'<div class="sa-table-wrap"><table><thead><tr><th>Услуга</th><th>Продажи</th><th>Выручка</th><th>Прибыль услуги</th></tr></thead><tbody>'+result.details.map(r=>'<tr><th><button class="sa-link" data-scenario-service="'+escape(r.base.id)+'">'+escape(r.base.name)+'</button></th><td>'+number(r.qty)+'</td><td>'+cash(r.revenue)+'</td><td>'+signed(r.profit)+'</td></tr>').join('')+'</tbody></table></div>';
+      updateMarkup(panel,comparison+'<section class="sa-block"><h3>Итог по студии</h3><p>Прибыль рассчитана с учётом выбранных изменений.</p>'+
         metrics([[activePeriod.preliminary?'Предварительная модель студии':'Прибыль студии по модели',cash(result.profit)],['Изменение прибыли студии',classValue(result.profitDelta)],
           ['Прогноз рентабельности',percent(result.profitRate)],['Общие расходы в прогнозной выручке',percent(result.forecastLoad)]])+
-        metrics([['Выручка до изменений',cash(result.oldSales)],['Выручка по сценарию',cash(result.newSales)],['Изменение переменных затрат',signed(result.variableDelta)]])+
+        metrics([['Выручка студии до изменений',cash(result.revenue-result.salesDelta)],['Выручка студии по сценарию',cash(result.revenue)],['Изменение всех расходов студии',signed(result.salesDelta-result.profitDelta)],['Расходы студии по сценарию',cash(result.revenue-result.profit)]])+
         (groups.length>1?'<p>Общий рекламный бюджет и другие дополнительные расходы ('+cash(result.fixedExtra)+
           ') учтены один раз в прогнозе студии, а не распределены по услугам. Общий предел рекламы: '+cash(result.maxAd)+'.</p>':'')+
         '</section>');
@@ -488,16 +529,16 @@
         const tip=label+': '+number(q)+' шт. · '+cash(v);
         return '<circle class="sa-point-'+style+'" tabindex="0" data-tip="'+escape(tip)+'" cx="'+x(q)+'" cy="'+y(v)+'" r="'+(style==='fact'?8:5)+'"><title>'+escape(tip)+'</title></circle>';
       }).join('');
-      const volumes=[...new Set([0,1,row.base.observed,row.qty,row.even,row.positiveQty].filter(q=>q!=null))].sort((a,b)=>a-b);
+      const volumes=[...new Set([0,1,2,3,5,10,20,row.base.observed,row.qty,row.even,row.positiveQty].filter(q=>q!=null))].sort((a,b)=>a-b);
       return '<section class="sa-block" data-sales-chart><h3>Месячная прибыль: '+escape(row.base.name)+'</h3>'+
-        metrics([['Продажи в сценарии',number(row.qty)+' шт.'],['Прибыль за месяц',signed(row.profit)]])+
+        metrics([['Продажи в сценарии',number(row.qty)+' шт.'],['Прибыль за месяц',signed(row.profit)],['Месячная доля общих расходов',cash(row.base.overhead)],['Дополнительные постоянные расходы услуги',cash(row.effectiveFixed-row.base.overhead)],['Общие расходы на процедуру при этом объёме',cash(core.ratio(row.base.overhead,row.qty))],['Себестоимость процедуры при этом объёме',cash(core.ratio(row.revenue-row.profit,row.qty))],['Прибыль с процедуры при этом объёме',signed(row.unit)],['Рентабельность при этом объёме',percent(core.ratio(row.profit,row.revenue))]])+
         '<svg class="sa-volume" viewBox="0 0 600 220" role="img" aria-label="Месячная прибыль от количества процедур"><text x="12" y="16">Прибыль, ₽</text>'+grid.join('')+
         '<line class="sa-volume-line" x1="92" x2="570" y1="'+y(profit(0))+'" y2="'+y(profit(xmax))+'"/>'+points+
         '<text x="570" y="216" text-anchor="end">Количество процедур, шт.</text></svg>'+
         '<div class="sa-legend"><span class="fact">'+(row.base.profit==null?'Факт: недостаточно данных':'● Факт: '+cash(row.base.profit))+'</span><span class="plan">● Сценарий: '+cash(row.profit)+'</span>'+(crossing!=null&&crossing>=0?'<span>○ Нулевая прибыль: '+number(crossing)+' шт.</span>':'')+'</div><output data-volume-tip></output>'+
-        '<div class="sa-table-wrap"><table><thead><tr><th>Количество продаж, шт.</th><th>Прибыль сценария, ₽</th></tr></thead><tbody>'+
-        volumes.map(q=>'<tr><td>'+number(q)+'</td><td>'+cash(profit(q))+'</td></tr>').join('')+'</tbody></table></div>'+
-        metrics([['Доход от дополнительной продажи',signed(row.variablePerSale)],['Продаж для возмещения расходов',number(row.even)],['Продаж для положительной прибыли',number(row.positiveQty)]])+'</section>';
+        '<div class="sa-table-wrap"><table><thead><tr><th>Количество продаж, шт.</th><th>Общие расходы на процедуру, ₽</th><th>Прибыль за месяц, ₽</th></tr></thead><tbody>'+
+        volumes.map(q=>'<tr><td>'+number(q)+(q===row.qty?' · сценарий':'')+(q===row.even?' · без убытка':'')+'</td><td>'+cash(core.ratio(row.base.overhead,q))+'</td><td>'+cash(profit(q))+'</td></tr>').join('')+'</tbody></table></div>'+
+        '<p>'+(row.variablePerSale<0?'Каждая дополнительная продажа увеличивает убыток на '+cash(-row.variablePerSale):row.variablePerSale===0?'Рост продаж не меняет прибыль.':'Каждая дополнительная продажа увеличивает прибыль на '+cash(row.variablePerSale))+'</p>'+metrics([['Доход от дополнительной продажи',signed(row.variablePerSale)],['Продаж для возмещения расходов',number(row.even)],['Продаж для положительной прибыли',number(row.positiveQty)]])+'</section>';
     }
 
     function modelBounds(row) {
@@ -559,7 +600,7 @@
         [['Категория','name'],['Сумма','amount'],['До этого','prev'],['Δ, ₽','delta'],['Δ, %','percent'],['Доля расходов','share'],
           ['Доля поступлений','revShare'],['Δ доли','shareDelta'],['Среднее','hist'],['Δ к среднему','historyDelta'],
           ['Лимит','limit'],['Δ к лимиту','limitDelta']].map(([label,key])=>col(label,key,'expense')).join('')+
-        '</tr></thead><tbody>'+rows.map(row=>'<tr><th scope="row"><button class="sa-link" data-expense="'+escape(row.name)+'">'+escape(row.name)+'</button></th>'+
+        '</tr></thead><tbody>'+rows.map(row=>'<tr><th scope="row"><button class="sa-link" data-expense="'+escape(row.name)+'">'+escape(row.name)+'</button> <button class="sa-link" data-scenario-service="'+escape(row.id)+'">Модель</button></th>'+
           [cash(row.amount),cash(row.prev),cash(row.delta),percent(row.percent),percent(row.share),percent(row.revShare),points(row.shareDelta),
             cash(row.hist),cash(row.historyDelta),cash(row.limit),cash(row.limitDelta)].map(value=>'<td>'+value+'</td>').join('')+'</tr>').join('')+
         '</tbody></table></div>'+
@@ -658,7 +699,8 @@
 
     function addScenario(id, fromDashboard = false) {
       const row=monthData().view(state.master,state.category).find(r=>r.id===id&&r.observed>0&&r.payout!=null&&r.overhead!=null);
-      if (row && fromDashboard) forms.clear();
+      if(row)focusedService=id;
+      if(!row){adapter.openModel();const select=modelPanel.querySelector('#sa-scenario-add');select.value='catalog:'+id;if(select.value)select.dispatchEvent(new Event('change',{bubbles:true}));return;}
       if(row&&!forms.has(id)) forms.set(id,initial(row));
       render();
       adapter.openModel();
@@ -701,6 +743,10 @@
         const button=event.target.closest('button');
         if (!button) return;
         const data=button.dataset;
+        if(data.offerService){
+          document.getElementById('tab-btn-promotions').click();const select=document.querySelector('#sa-offer-planner select');
+          select.value=data.offerService;select.dispatchEvent(new Event('change'));return;
+        }
         if(data.editCost){
           state.editCost=data.editCost;render();
           document.getElementById('tab-btn-settings').click();
@@ -728,6 +774,7 @@
           render();
           panel.querySelector('[data-sort="'+data.sort+'"]')?.focus();
         }
+        if(data.service&&!monthData().view(state.master,state.category).some(r=>r.id===data.service)){addScenario(data.service,true);return;}
         if (data.service) {
           state.selected=data.service;render();
           unit.querySelector('#sa-service-detail')?.scrollIntoView({block:'center',behavior:'instant'});
@@ -878,6 +925,7 @@
           if(other.type==='range')expandRange(other,Number(input.value));
           other.value=input.value;
         }
+        persistScenario();
         if(!frame)frame=requestAnimationFrame(()=>{frame=0;updateScenario();});
       }
       const showTip=event=>{

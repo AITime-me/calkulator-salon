@@ -1,5 +1,5 @@
 // An analytical overlay. No changes to cash operations, online prices or payroll.
-function mountPricePlanner(host,{catalog,month,read,save,referenceLoad,observations=[],otherRate=null}) {
+function mountPricePlanner(host,{catalog,month,read,save,referenceLoad,observations=[],otherRate=null,scenarioValues=()=>null,openService}) {
   const E=StudioEconomicsV2;
   const settings=read().pricePlans?.[month]??{};
   const form=document.createElement('form');
@@ -31,6 +31,13 @@ function mountPricePlanner(host,{catalog,month,read,save,referenceLoad,observati
     overhead:input('Общие расходы, ₽ за визит'),units:input('Единиц в предложении'),
     visits:input('Визитов'),goal:input('Целевая рентабельность, %'),step:input('Шаг цены, ₽')
   };
+  const discountPct=input('Скидка за процедуру, %',0);discountPct.max=100;
+  const existing=input('Пакеты вместо покупок по полной цене',1),extra=input('Дополнительные пакеты сверх прежнего спроса',0),ads=input('Дополнительная реклама, ₽',0);
+  existing.step=extra.step='1';
+  const volume=document.createElement('input');volume.type='range';volume.min=0;volume.max=100;volume.step=1;volume.value=0;
+  volume.setAttribute('aria-label','Дополнительные продажи за месяц');extra.parentElement.append(volume);
+  volume.oninput=()=>{extra.value=volume.value;};
+  extra.oninput=()=>{volume.max=Math.max(100,Number(extra.value)||0);volume.value=extra.value;};
   const basis=document.createElement('select');
   basis.add(new Option('От цены предложения','paid'));basis.add(new Option('От полного прайса','list'));
   label('База процента мастера',basis);
@@ -50,6 +57,10 @@ function mountPricePlanner(host,{catalog,month,read,save,referenceLoad,observati
       otherRate:d.other==null?null:d.other/100,materialPerUnit:d.material,
       fixedPerVisit:0,materialPerVisit:0,overheadPerUnit:0,overheadPerVisit:d.overhead});
     if(result.status!=='calculated'){output.textContent='Расчёт неполный. Если статья точно отсутствует, укажите 0.';return;}
+    const original=E.offer({price:d.reference==null?null:d.reference*d.units,units:d.units,visits:d.visits,
+      fixedPerUnit:d.fixed,rate:d.rate==null?null:d.rate/100,otherRate:d.other==null?null:d.other/100,
+      materialPerUnit:d.material,fixedPerVisit:0,materialPerVisit:0,overheadPerUnit:0,overheadPerVisit:d.overhead});
+    const demand=E.offerDemand(result,original.contribution,num(existing),num(extra),num(ads));
     const target=d.goal==null?null:E.target(result,d.goal/100,d.step);
     const listTotal=d.reference==null?null:d.reference*d.units;
     const discount=listTotal!=null&&target?.price!=null?listTotal-target.price:null;
@@ -60,6 +71,13 @@ function mountPricePlanner(host,{catalog,month,read,save,referenceLoad,observati
       ' · Чек для цели: '+(target?.status==='unreachable'?'недостижим':money(target?.price))+
       ' · Предел материалов за единицу: '+money(materialLimit)+
       (discount==null?'':discount<0?' · Запаса для скидки нет':' · Допустимая скидка на предложение: '+money(discount));
+    if(demand){
+      const metrics=document.createElement('div');metrics.className='sa-metrics';
+      for(const [label,value] of [['Мастеру за пакет',money(fixed*d.units+(listPay?0:result.price*d.rate/100))],['Материалы за пакет',money(d.material*d.units)],['Скидка без роста спроса: изменение прибыли',money(demand.unchanged)],['Вклад новых продаж',money(demand.extraContribution)],['Дополнительных пакетов для компенсации скидки и рекламы',demand.required??'Недостижимо'],['Бюджет рекламы без снижения прибыли',demand.maxAdvertising==null?'Нет запаса':money(demand.maxAdvertising)],['Изменение прибыли студии после оказания услуг',money(demand.delta)]]){
+        const box=document.createElement('div'),name=document.createElement('span'),amount=document.createElement('strong');name.textContent=label;amount.textContent=value;box.append(name,amount);metrics.append(box);
+      }
+      output.append(metrics,'Расчёт за выполненные посещения. Предоплата сама по себе не создаёт прибыль.');
+    }
   }
   function load(){
     const row=active.find(r=>r.id===selector.value);
@@ -70,6 +88,14 @@ function mountPricePlanner(host,{catalog,month,read,save,referenceLoad,observati
     const pay=matching.length?matching.reduce((sum,e)=>sum+e.masterPayout,0)/matching.length:null;
     const values={price:ref,reference:ref,units:1,visits:1,goal:5,step:1,fixed:pay,rate:pay==null?null:0,material:observed?.materialsPerSale,other:otherRate==null?null:otherRate*100,
       overhead:observed?.observed?observed.overhead/observed.observed:ref!=null&&referenceLoad!=null?ref*referenceLoad:null,...Object.fromEntries(Object.entries(saved??{}).filter(([,v])=>v!=null))};
+    const scenario=scenarioValues(row.id);
+    if(scenario){
+      const mode=scenario.payMode;
+      Object.assign(values,{reference:Number(scenario.price),price:Number(scenario.price),fixed:mode==='percent'?0:Number(mode==='observed'?scenario.observedPay:scenario.fixed),
+        rate:['mixed','percent'].includes(mode)?Number(scenario.rate):0,material:Number(scenario.materials)});
+    }
+    discountPct.value=values.reference>0?Number((100*(1-values.price/values.reference)).toFixed(4)):0;
+    existing.value=observed?.observed?1:0;extra.value=0;volume.value=0;volume.max=100;ads.value=0;
     offerType.value=values.offerType??(values.visits>1?'Курс':'Разовая процедура');
     for(const [k,n] of Object.entries(fields))n.value=values[k]??'';
     evidence.value=values.status??'estimated';source.value=values.source??'';
@@ -96,7 +122,15 @@ function mountPricePlanner(host,{catalog,month,read,save,referenceLoad,observati
     fields.overhead.value=referenceLoad!=null&&price!=null?referenceLoad*price:'';
     calculate();
   };
-  form.addEventListener('input',calculate);
+  form.addEventListener('input',event=>{
+    if(event.target===discountPct&&num(discountPct)!=null&&discountPct.validity.valid&&num(fields.reference)!=null)
+      fields.price.value=Math.round(num(fields.reference)*(1-num(discountPct)/100)*100)/100;
+    if(event.target===fields.price&&num(fields.reference)>0)
+      discountPct.value=Number((100*(1-num(fields.price)/num(fields.reference))).toFixed(4));
+    if(offerType.value==='Курс'&&event.target===fields.visits)fields.units.value=fields.visits.value;
+    if(offerType.value==='Курс'&&event.target===fields.units)fields.visits.value=fields.units.value;
+    calculate();
+  });
   form.onsubmit=event=>{
     event.preventDefault();
     const latest=read().pricePlans?.[month]??settings;
@@ -108,6 +142,9 @@ function mountPricePlanner(host,{catalog,month,read,save,referenceLoad,observati
     save('pricePlans',{[month]:{...latest,version:1,variants:{...latest.variants,[key()]:values}}});
     calculate();output.append(' · Вариант сохранён.');
   };
+  if(openService&&host.id==='sa-offer-planner'){
+    const back=document.createElement('button');back.type='button';back.className='sa-button';back.textContent='Моделировать эту услугу';back.onclick=()=>openService(selector.value);host.append(back);
+  }
   selectService();
 }
 
