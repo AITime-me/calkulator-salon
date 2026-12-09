@@ -453,22 +453,22 @@
         control.querySelector('[data-exact]').textContent=input.value===''?'Указать':number(Number(input.value));
       }
     }
-    function scenarioRows(p){
+    function scenarioRows(p,options={}){
       const historical=p.view();
       const eligible=historical.filter(r=>r.observed>0&&r.payout!=null&&r.overhead!=null);
-      if(state.demo)return eligible;
+      if(state.demo&&!options.studio)return eligible;
       const observed=new Set(historical.filter(r=>r.observed>0).map(r=>r.id));
-      const settings=stored(),ratio=core.ratio(p.load.plan,p.load.revenue);
+      const settings=options.settings??stored(),ratio=core.ratio(p.load.plan,p.load.revenue);
       for(const service of p.index.ids.values()){
         if(observed.has(service.id)||service.active===false)continue;
         if(service.id.startsWith('directory:')&&source.services.some(s=>core.normalize(s.name)===core.normalize(service.name)))continue;
-        const rules=Object.entries(settings.pricePlans?.[state.month]?.variants??{}).filter(([key])=>{
+        const rules=Object.entries(settings.pricePlans?.[p.month]?.variants??{}).filter(([key])=>{
           try{return JSON.parse(key)[0]===service.id;}catch{return false;}
         });
         const generic=rules.find(([key])=>JSON.parse(key)[1]==='');
         const term=(generic??(rules.length===1?rules[0]:null))?.[1];
         const price=service.price??term?.price??null;
-        const materials=term?.material??settings.norms?.[state.month]?.[service.id]??settings.costs?.[service.id]?.materials;
+        const materials=term?.material??settings.norms?.[p.month]?.[service.id]??settings.costs?.[service.id]?.materials;
         eligible.push({...service,training:false,noSales:true,entries:[],check:price,price,observed:0,count:0,payout:0,revenue:0,
           materials:0,materialsPerSale:materials??null,missingMaterial:materials==null,term,
           overhead:0,referenceOverhead:price!=null&&ratio!=null?price*ratio:null,margin:0,profit:0});
@@ -963,7 +963,7 @@
             const p=D.analyze(adapter,m,source,stored(),'normalized');
             const settings=p.calculationInput().settings;
             const historical=p.view(),ids=new Set(historical.filter(r=>r.observed).map(r=>r.id));
-            const catalog=[...historical.filter(r=>r.observed),...scenarioRows(p).filter(r=>r.noSales&&!ids.has(r.id))];
+            const catalog=[...historical.filter(r=>r.observed),...scenarioRows(p,{studio:true,settings}).filter(r=>r.noSales&&!ids.has(r.id))];
             cache.set(m,StudioPlanningBase.month(p,settings,catalog));
           }return cache.get(m);
         };
@@ -987,7 +987,7 @@
             if(v.packageMode){x.mode='package';x.size=x.size??1;x.regular=Math.max(0,(x.regular??0)-(v.replaced??0)*x.size);x.packs=Number(v.replaced??0)+Number(v.added??0);}
             models[sid]=x;
           }
-          return {models,selected:old.focusedService,shifts:old.shifts,extra:Number(old.ad??0)+Number(old.extra??0)};
+          return {models,selected:old.focusedService,shifts:old.shifts,generalAd:Number(old.ad??0),extra:Number(old.extra??0)};
         };
         config={choice,choices,getBase,legacy,select:id=>localStorage.setItem(selectionKey,id),
           key:id=>(!offline&&(realMonths.includes(id)||id.startsWith('studio')||id==='custom')?'salon-budget-planning-v3-':'anatomy-demo-v3-')+id,

@@ -6,6 +6,17 @@
     const variableBasis=p.revenue;
     const fees={manager:variableBasis?p.payroll.managerPercentPay/variableBasis:0,
       tax:R?p.taxes/R:0,acquiring:R?(p.load.totals.percentage-p.taxes)/R:0};
+    // A multi-line visit receives a single group unit, split between its service rows.
+    const visitTotals=new Map();
+    const visitKey=(group,e)=>JSON.stringify([group,settings.visitLinks?.[e.id]??e.visitId??e.id]);
+    for(const row of catalog){
+      const group=settings.economicGroups?.[row.id];
+      if(group?.mode!=='visits')continue;
+      for(const e of row.entries??[]){
+        const k=visitKey(group.id,e),v=visitTotals.get(k)??{revenue:0,lines:0};
+        v.revenue+=e.serviceRevenue;v.lines++;visitTotals.set(k,v);
+      }
+    }
     const services=catalog.map(row=>{
       const visits=new Set((row.entries??[]).map(e=>settings.visitLinks?.[e.id]??e.visitId??e.id));
       const qty=visits.size||row.observed||0;
@@ -13,6 +24,10 @@
       const terms=settings.pricePlans?.[p.month]?.variants??{};
       const term=terms[JSON.stringify([row.id,masters.length===1?masters[0]:''])]??row.term;
       const group=settings.economicGroups?.[row.id];
+      const units=group?.mode==='visits'?sum(row.entries??[],e=>{
+        const total=visitTotals.get(visitKey(group.id,e));
+        return total.revenue?e.serviceRevenue/total.revenue:1/total.lines;
+      }):qty;
       const price=qty?row.revenue/qty:row.price??term?.reference??0;
       const actualPay=qty?(row.payout??0)/qty:null;
       const matches=term&&actualPay!=null&&Math.abs(actualPay-(term.fixed+price*term.rate/100))<.005;
@@ -20,7 +35,7 @@
       const rate=matches||!qty?(term?.rate??0)/100:0;
       const knownMaterial=row.materialsPerSale!=null||term?.material!=null;
       return {id:row.id,name:row.name,category:row.category||'Без направления',master:masters.join(', ')||term?.master||'Не указан',
-        qty,price,fixed,rate,fees,materials:qty?(row.materials??row.bought??0)/qty:term?.material??row.materialsPerSale??0,
+        qty,visitWeight:qty?units/qty:1,price,fixed,rate,fees,materials:qty?(row.materials??row.bought??0)/qty:term?.material??row.materialsPerSale??0,
         directFixed:0,group:group?.id,groupMode:group?.mode,minutes:row.duration,
         unknownMaterial:!knownMaterial||row.missingMaterial,unknownPay:qty?row.payout==null:term?.fixed==null,
         newPrice:term?.price??null,newTerms:term??null};
@@ -48,7 +63,7 @@
       const s=rows.at(-1),q=sum(rows,r=>r.qty),rev=sum(rows,r=>r.qty*r.price);
       if(!q)return {...s,qty:0};
       const weightedFee=k=>rev?sum(rows,r=>r.qty*r.price*r.fees[k])/rev:0;
-      return {...s,qty:q/n,price:rev/q,fixed:sum(rows,r=>r.qty*(r.fixed+r.price*r.rate))/q,rate:0,
+      return {...s,visitWeight:sum(rows,r=>r.qty*(r.visitWeight??1))/q,qty:q/n,price:rev/q,fixed:sum(rows,r=>r.qty*(r.fixed+r.price*r.rate))/q,rate:0,
         materials:sum(rows,r=>r.qty*r.materials)/q,fees:Object.fromEntries(Object.keys(last.fees).map(k=>[k,weightedFee(k)])),
         unknownMaterial:rows.some(r=>r.qty&&r.unknownMaterial)};
     });

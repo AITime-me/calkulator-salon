@@ -20,3 +20,12 @@ test('Курсы и разные базы процента',()=>{for(const [pack
 test('Несколько услуг',()=>{const [a]=calculate({rf:{regular:5,ad:1000},velvet:{regular:7},filler:{regular:3,price:8000}});near(a.profit,-6080);near(a.rows[2].c,-260);});
 test('Повышение и обратный план',()=>{const [a,r,b]=calculate({rf:{price:3300,regular:2,growth:500}},C.riseBase());const p=C.plan(b,a,r,5000);near(p.delta,31.85);near(p.regular,3);near(r.cp*3,2222.29);near(C.packageGoalPrice(r,p.req),8628);});
 test('Группа, средняя база, нет норматива',()=>{const b=C.demo();b.services.forEach(s=>Object.assign(s,{group:'g',groupMode:'visits'}));const [a]=calculate({},b);near(a.rows[0].hUnit,a.rows[2].hUnit);b.services.forEach(s=>s.price=0);assert.equal(calculate({},b)[1].norm,null);const avg=C.averageBase(6);near(C.aggregate(avg).profit,C.history().reduce((s,m)=>s+C.aggregate(m).profit,0)/6);});
+test('Смены меняют процент и оплату, но не норматив',()=>{
+  const b=C.demo();b.shift={count:5,days:30,rate:.02,cost:100};
+  const base=C.aggregate(b),next=C.aggregate(b,{},0,6);
+  near(next.manager-base.manager,1000);near(next.H-base.H,100);near(next.profit-base.profit,-1100);near(next.rows[0].norm,base.rows[0].norm);
+});
+test('Один групповой визит на две строки не получает двойную нагрузку',()=>{
+  const b=C.demo();b.services.forEach((s,i)=>Object.assign(s,{group:'g',groupMode:'visits',qty:1,visitWeight:i===2?1:.5}));
+  const [a,r]=calculate({},b);near(r.h,3750);near(a.rows[2].h,7500);near(C.trial(C.context(a,r),r,1,0).h,3750);
+});

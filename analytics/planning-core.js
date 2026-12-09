@@ -15,9 +15,10 @@ function costs(s,x,b){const {w,r}=pay(x),f=Object.values(s.fees??b.fees).reduce(
  const master=w*qty+r*(p*n+(x.percentBase==='list'?p:pp)*visits),mat=x.materials*qty,manager=R*(s.fees??b.fees).manager,tax=R*(s.fees??b.fees).tax,acq=R*(s.fees??b.fees).acquiring,C=R-master-mat-manager-tax-acq,A=x.ad,D=x.directFixed;
  return {s,x,w,r,f,p,d,pp,size,packs,n,visits,qty,R,c,cp,master,mat,manager,tax,acq,C,A,D,net:C-A-D};}
 function groupKey(s){return s.group&&s.groupMode==='visits'?s.group:null}
-function allocation(rows,H,otherR=0){const R=otherR+sum(rows,r=>r.R),groups=new Map();for(const r of rows){const g=groupKey(r.s);if(g){const t=groups.get(g)||{R:0,q:0};t.R+=r.R;t.q+=r.qty;groups.set(g,t)}}
- const result=rows.map(r=>{const t=groups.get(groupKey(r.s));return R>EPS?(t&&t.q>EPS?H*t.R/R*r.qty/t.q:H*r.R/R):0});return{R,k:div(H,R),amounts:result,unallocated:R>EPS?0:H}}
-function normative(b,s){const B=totalsBase(b);if(B.k===null)return{h:null,note:'Нет базовой выручки'};const g=groupKey(s),members=g?b.services.filter(t=>groupKey(t)===g):[];const q=sum(members,t=>t.qty),R=sum(members,t=>t.price*t.qty);let h=g&&q>0?B.k*R/q:B.k*s.price;return {h,note:g&&q>0?'Средняя нагрузка посещения группы':'Базовый чек × коэффициент',groupFallback:!!g&&!q};}
+const units=(s,q)=>q*(s.visitWeight??1);
+function allocation(rows,H,otherR=0){const R=otherR+sum(rows,r=>r.R),groups=new Map();for(const r of rows){const g=groupKey(r.s);if(g){const t=groups.get(g)||{R:0,q:0};t.R+=r.R;t.q+=units(r.s,r.qty);groups.set(g,t)}}
+ const result=rows.map(r=>{const t=groups.get(groupKey(r.s));return R>EPS?(t&&t.q>EPS?H*t.R/R*units(r.s,r.qty)/t.q:H*r.R/R):0});return{R,k:div(H,R),amounts:result,unallocated:R>EPS?0:H}}
+function normative(b,s){const B=totalsBase(b);if(B.k===null)return{h:null,note:'Нет базовой выручки'};const g=groupKey(s),members=g?b.services.filter(t=>groupKey(t)===g):[];const q=sum(members,t=>units(t,t.qty)),R=sum(members,t=>t.price*t.qty);let h=g&&q>0?B.k*R/q*(s.visitWeight??1):B.k*s.price;return {h,note:g&&q>0?'Средняя нагрузка посещения группы':'Базовый чек × коэффициент',groupFallback:!!g&&!q};}
 function aggregate(b,models={},extra=0,shifts=null){
  const shiftChange=b.shift&&shifts!=null?shifts-b.shift.count:0;
  const shiftCost=shiftChange*(b.shift?.cost??0);
@@ -34,13 +35,13 @@ function plan(b,a,r,goal){const req=requiredGrowth(b,r),base=costs(r.s,initial(r
 function floorPrice(a,b){return a>EPS?ceil(Math.max(0,b)/a):null}
 function unitNormFloor(b,r,t=0,pack=false,targetRub=0){const norm=r.norm;if(norm==null)return null;const direct=r.D>EPS?(r.s.qty>EPS?r.D/r.s.qty:null):0;if(direct==null)return null;const list=pack&&r.x.percentBase==='list';return floorPrice(1-r.f-(list?0:r.r)-t,r.w+r.x.materials+norm+direct+(list?r.r*r.p:0)+targetRub)}
 // Other services are held fixed. This is the only allocation used by volume/price trials.
-function context(a,r){const others=a.rows.filter(t=>t.s.id!==r.s.id),g=groupKey(r.s),members=g?others.filter(t=>groupKey(t.s)===g):[];return{H:a.H,otherR:(a.outside?.revenue??0)+sum(others,t=>t.R),otherNet:(a.externalNet??0)+sum(others,t=>t.net),groupR:sum(members,t=>t.R),groupQ:sum(members,t=>t.qty),group:!!g}}
-function trial(ctx,r,n,packs,p=r.p,pp=r.pp){const q=n+packs*r.size,R=n*p+packs*r.size*pp;const C=n*(p*(1-r.r-r.f)-r.w-r.x.materials)+packs*r.size*(pp*(1-r.f)-r.r*(r.x.percentBase==='list'?p:pp)-r.w-r.x.materials);const allR=ctx.otherR+R;const h=allR>EPS?(ctx.group?(ctx.groupQ+q>0?ctx.H*(ctx.groupR+R)/allR*q/(ctx.groupQ+q):0):ctx.H*R/allR):0;const net=C-r.A-r.D;return{q,R,C,h,profit:net-h,total:ctx.otherNet+net-ctx.H,k:div(ctx.H,allR)}}
+function context(a,r){const others=a.rows.filter(t=>t.s.id!==r.s.id),g=groupKey(r.s),members=g?others.filter(t=>groupKey(t.s)===g):[];return{H:a.H,otherR:(a.outside?.revenue??0)+sum(others,t=>t.R),otherNet:(a.externalNet??0)+sum(others,t=>t.net),groupR:sum(members,t=>t.R),groupQ:sum(members,t=>units(t.s,t.qty)),group:!!g}}
+function trial(ctx,r,n,packs,p=r.p,pp=r.pp){const q=n+packs*r.size,R=n*p+packs*r.size*pp;const C=n*(p*(1-r.r-r.f)-r.w-r.x.materials)+packs*r.size*(pp*(1-r.f)-r.r*(r.x.percentBase==='list'?p:pp)-r.w-r.x.materials);const allR=ctx.otherR+R;const uq=units(r.s,q);const h=allR>EPS?(ctx.group?(ctx.groupQ+uq>0?ctx.H*(ctx.groupR+R)/allR*uq/(ctx.groupQ+uq):0):ctx.H*R/allR):0;const net=C-r.A-r.D;return{q,R,C,h,profit:net-h,total:ctx.otherNet+net-ctx.H,k:div(ctx.H,allR)}}
 function dynamicQty(a,r,t=0,cap=10000){const ctx=context(a,r),pack=r.x.mode==='package',unit=pack?r.cp*r.size:r.c;const test=q=>{const z=trial(ctx,r,pack?r.n:q,pack?q:0);return z.profit+EPS>=t*z.R};if(pack&&test(0))return {qty:0,status:'ok'};if(unit<=EPS)return {qty:null,status:'unreachable'};for(let i=1;i<=cap;i++){if(test(i))return{qty:i,status:'ok'}}return {qty:null,status:'over-limit'}}
 // Minimum whole-ruble price for the selected volume, with dynamic allocation recomputed.
 // A stable floor is the upper crossing: all higher prices must also meet the target.
 function dynamicPrice(a,r,t=0,targetRub=0){const pack=r.x.mode==='package',q=pack?r.visits:r.n;if(q<=0)return null;const ctx=context(a,r);const aSlope=q*(1-r.f-(pack&&r.x.percentBase==='list'?0:r.r)-t);if(aSlope<=EPS)return null;
- const n=pack?r.n:0,packs=pack?r.packs:0,otherOwnR=pack?n*r.p:0,den0=ctx.otherR+otherOwnR,g0=ctx.group?ctx.groupR+otherOwnR:otherOwnR,alpha=ctx.group?r.qty/(ctx.groupQ+r.qty):1;
+ const n=pack?r.n:0,packs=pack?r.packs:0,otherOwnR=pack?n*r.p:0,den0=ctx.otherR+otherOwnR,g0=ctx.group?ctx.groupR+otherOwnR:otherOwnR,alpha=ctx.group?units(r.s,r.qty)/(ctx.groupQ+units(r.s,r.qty)):1;
  const value=p=>{const z=trial(ctx,r,pack?n:q,packs,pack?r.p:p,pack?p:r.pp);return z.profit-t*z.R-targetRub*z.q};
  // F(p) is affine minus a nondecreasing concave revenue share, hence convex on p>0.
  const derivNumer=ctx.H*alpha*q*Math.max(0,den0-g0);const bottom=Math.max(0,(Math.sqrt(derivNumer/aSlope)-den0)/q);
