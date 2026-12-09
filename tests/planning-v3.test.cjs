@@ -29,3 +29,17 @@ test('Один групповой визит на две строки не по�
   const b=C.demo();b.services.forEach((s,i)=>Object.assign(s,{group:'g',groupMode:'visits',qty:1,visitWeight:i===2?1:.5}));
   const [a,r]=calculate({},b);near(r.h,3750);near(a.rows[2].h,7500);near(C.trial(C.context(a,r),r,1,0).h,3750);
 });
+require('../analytics/planning-base');
+test('Средняя база: оплаченная история отдельно от правила для новой цены',()=>{
+  const months=[4,1].map(q=>{
+    const b=C.demo(),s={...b.services[0],price:1800,qty:q,historicalPay:1080,fees:b.fees};
+    return {...b,services:[s],outside:{costs:0,revenue:0}};
+  });
+  for(const differing of [false,true]){
+    if(differing){months[0].services[0].rate=0;months[0].services[0].fixed=900;months[0].services[0].historicalPay=900;}
+    const b=StudioPlanningBase.average(months,2),s=b.services[0];
+    near(C.aggregate(b).profit,months.reduce((n,m)=>n+C.aggregate(m).profit,0)/2);
+    const a=C.aggregate(b,{rf:{...C.initial(s),price:2200,ad:1000}}),r=a.rows[0];
+    near(r.master/r.qty,1320);near(r.c,516);if(!differing)near(C.plan(b,a,r,0).regular,4);
+  }
+});

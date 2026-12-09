@@ -22,26 +22,46 @@
       const qty=visits.size||row.observed||0;
       const masters=[...new Set((row.entries??[]).map(e=>e.master).filter(Boolean))];
       const terms=settings.pricePlans?.[p.month]?.variants??{};
-      const term=terms[JSON.stringify([row.id,masters.length===1?masters[0]:''])]??row.term;
+      const generic=terms[JSON.stringify([row.id,''])];
+      const term=(masters.length===1?terms[JSON.stringify([row.id,masters[0]])]:null)??generic??row.term;
+      // Earlier dated rules can supply an unchanged service, but never borrow another master's rule.
+      const periods=Object.keys(settings.pricePlans??{}).filter(m=>m<=p.month).sort().reverse();
+      let payRule=term;
+      if(payRule?.fixed==null&&payRule?.rate==null){
+        for(const month of periods){
+          const variants=settings.pricePlans[month].variants??{};
+          const options=Object.entries(variants).filter(([key,v])=>{
+            const [id,master]=JSON.parse(key);
+            return id===row.id&&(!masters.length||!master||masters.includes(master))&&(v.fixed!=null||v.rate!=null);
+          }).map(([,v])=>v);
+          if(!options.length)continue;
+          if(options.every(v=>Number(v.fixed??0)===Number(options[0].fixed??0)&&Number(v.rate??0)===Number(options[0].rate??0)))payRule=options[0];
+          break;
+        }
+      }
       const group=settings.economicGroups?.[row.id];
       const units=group?.mode==='visits'?sum(row.entries??[],e=>{
         const total=visitTotals.get(visitKey(group.id,e));
         return total.revenue?e.serviceRevenue/total.revenue:1/total.lines;
       }):qty;
       const price=qty?row.revenue/qty:row.price??term?.reference??0;
-      const actualPay=qty?(row.payout??0)/qty:null;
-      const matches=term&&actualPay!=null&&Math.abs(actualPay-(term.fixed+price*term.rate/100))<.005;
-      const fixed=matches||!qty?term?.fixed??actualPay??0:actualPay;
-      const rate=matches||!qty?(term?.rate??0)/100:0;
-      const knownMaterial=row.materialsPerSale!=null||term?.material!=null;
+      const actualPay=qty&&row.payout!=null?row.payout/qty:null;
+      const ruleKnown=payRule!=null&&(payRule.fixed!=null||payRule.rate!=null);
+      const fixed=ruleKnown?Number(payRule.fixed??0):actualPay??0;
+      const rate=ruleKnown?Number(payRule.rate??0)/100:0;
+      const groupName=settings.costs?.[row.id]?.materialGroup??row.materialGroupId??row.category;
+      const pooled=groupName==='Не потребляет'?0:p.materialHistory?.estimate(groupName);
+      const individual=settings.norms?.[p.month]?.[row.id]??settings.costs?.[row.id]?.materials;
+      const perVisit=individual??row.materialsPerSale??term?.material??pooled;
+      const knownMaterial=perVisit!=null;
       return {id:row.id,name:row.name,category:row.category||'Без направления',master:masters.join(', ')||term?.master||'Не указан',
-        qty,visitWeight:qty?units/qty:1,price,fixed,rate,fees,materials:qty?(row.materials??row.bought??0)/qty:term?.material??row.materialsPerSale??0,
+        qty,historicalPay:qty?actualPay??0:null,actualPayKnown:actualPay!=null,payRuleKnown:ruleKnown,visitWeight:qty?units/qty:1,price,fixed,rate,fees,materials:qty?(row.materials??row.bought??0)/qty:perVisit??0,
         directFixed:0,group:group?.id,groupMode:group?.mode,minutes:row.duration,
-        unknownMaterial:!knownMaterial||row.missingMaterial,unknownPay:qty?row.payout==null:term?.fixed==null,
+        unknownMaterial:!knownMaterial||!!row.missingMaterial,estimatedMaterial:individual==null&&(pooled!=null||term?.status==='estimated'),unknownPay:!ruleKnown||payRule?.status==='estimated',
         newPrice:term?.price??null,newTerms:term??null};
     });
     const serviceRevenue=sum(services,s=>s.qty*s.price);
-    const allocatedPay=sum(services,s=>s.qty*(s.fixed+s.price*s.rate));
+    const allocatedPay=sum(services,s=>s.qty*(s.historicalPay??0));
     const allocatedMaterials=sum(services,s=>s.qty*s.materials);
     const outside={revenue:R-serviceRevenue,
       costs:p.payroll.mastersTotal-allocatedPay+p.normalizedMaterials-allocatedMaterials+
@@ -63,7 +83,7 @@
       const s=rows.at(-1),q=sum(rows,r=>r.qty),rev=sum(rows,r=>r.qty*r.price);
       if(!q)return {...s,qty:0};
       const weightedFee=k=>rev?sum(rows,r=>r.qty*r.price*r.fees[k])/rev:0;
-      return {...s,visitWeight:sum(rows,r=>r.qty*(r.visitWeight??1))/q,qty:q/n,price:rev/q,fixed:sum(rows,r=>r.qty*(r.fixed+r.price*r.rate))/q,rate:0,
+      return {...s,visitWeight:sum(rows,r=>r.qty*(r.visitWeight??1))/q,qty:q/n,price:rev/q,historicalPay:sum(rows,r=>r.qty*(r.historicalPay??(r.payRuleKnown===false?0:r.fixed+r.price*r.rate)))/q,
         materials:sum(rows,r=>r.qty*r.materials)/q,fees:Object.fromEntries(Object.keys(last.fees).map(k=>[k,weightedFee(k)])),
         unknownMaterial:rows.some(r=>r.qty&&r.unknownMaterial)};
     });

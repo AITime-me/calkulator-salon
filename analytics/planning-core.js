@@ -12,7 +12,9 @@ function totalsBase(b){const R=(b.outside?.revenue??0)+sum(b.services,s=>s.price
 function pay(x){return {w:x.payMode==='percent'?0:x.fixed,r:x.payMode==='fixed'?0:x.rate}}
 function costs(s,x,b){const {w,r}=pay(x),f=Object.values(s.fees??b.fees).reduce((a,v)=>a+v,0),p=x.price,d=Math.min(p,Math.max(0,x.discount)),pp=p-d,active=x.mode==='package',size=Math.max(1,Math.round(x.size)),packs=active?x.packs:0,n=x.regular,visits=size*packs,qty=n+visits,R=p*n+pp*visits;
  const c=p*(1-r-f)-w-x.materials,cp=pp*(1-f)-r*(x.percentBase==='list'?p:pp)-w-x.materials;
- const master=w*qty+r*(p*n+(x.percentBase==='list'?p:pp)*visits),mat=x.materials*qty,manager=R*(s.fees??b.fees).manager,tax=R*(s.fees??b.fees).tax,acq=R*(s.fees??b.fees).acquiring,C=R-master-mat-manager-tax-acq,A=x.ad,D=x.directFixed;
+ // Preserve paid history only at its observed price, volume and payout conditions.
+ const historical=s.historicalPay!=null&&n===s.qty&&p===s.price&&!visits&&w===s.fixed&&r===s.rate;
+ const master=historical?s.historicalPay*qty:w*qty+r*(p*n+(x.percentBase==='list'?p:pp)*visits),mat=x.materials*qty,manager=R*(s.fees??b.fees).manager,tax=R*(s.fees??b.fees).tax,acq=R*(s.fees??b.fees).acquiring,C=R-master-mat-manager-tax-acq,A=x.ad,D=x.directFixed;
  return {s,x,w,r,f,p,d,pp,size,packs,n,visits,qty,R,c,cp,master,mat,manager,tax,acq,C,A,D,net:C-A-D};}
 function groupKey(s){return s.group&&s.groupMode==='visits'?s.group:null}
 const units=(s,q)=>q*(s.visitWeight??1);
@@ -36,7 +38,7 @@ function floorPrice(a,b){return a>EPS?ceil(Math.max(0,b)/a):null}
 function unitNormFloor(b,r,t=0,pack=false,targetRub=0){const norm=r.norm;if(norm==null)return null;const direct=r.D>EPS?(r.s.qty>EPS?r.D/r.s.qty:null):0;if(direct==null)return null;const list=pack&&r.x.percentBase==='list';return floorPrice(1-r.f-(list?0:r.r)-t,r.w+r.x.materials+norm+direct+(list?r.r*r.p:0)+targetRub)}
 // Other services are held fixed. This is the only allocation used by volume/price trials.
 function context(a,r){const others=a.rows.filter(t=>t.s.id!==r.s.id),g=groupKey(r.s),members=g?others.filter(t=>groupKey(t.s)===g):[];return{H:a.H,otherR:(a.outside?.revenue??0)+sum(others,t=>t.R),otherNet:(a.externalNet??0)+sum(others,t=>t.net),groupR:sum(members,t=>t.R),groupQ:sum(members,t=>units(t.s,t.qty)),group:!!g}}
-function trial(ctx,r,n,packs,p=r.p,pp=r.pp){const q=n+packs*r.size,R=n*p+packs*r.size*pp;const C=n*(p*(1-r.r-r.f)-r.w-r.x.materials)+packs*r.size*(pp*(1-r.f)-r.r*(r.x.percentBase==='list'?p:pp)-r.w-r.x.materials);const allR=ctx.otherR+R;const uq=units(r.s,q);const h=allR>EPS?(ctx.group?(ctx.groupQ+uq>0?ctx.H*(ctx.groupR+R)/allR*uq/(ctx.groupQ+uq):0):ctx.H*R/allR):0;const net=C-r.A-r.D;return{q,R,C,h,profit:net-h,total:ctx.otherNet+net-ctx.H,k:div(ctx.H,allR)}}
+function trial(ctx,r,n,packs,p=r.p,pp=r.pp){const q=n+packs*r.size,R=n*p+packs*r.size*pp;let C=n*(p*(1-r.r-r.f)-r.w-r.x.materials)+packs*r.size*(pp*(1-r.f)-r.r*(r.x.percentBase==='list'?p:pp)-r.w-r.x.materials);if(!packs&&n===r.s.qty&&p===r.s.price&&r.s.historicalPay!=null&&r.w===r.s.fixed&&r.r===r.s.rate)C+=n*(r.w+r.r*p-r.s.historicalPay);const allR=ctx.otherR+R;const uq=units(r.s,q);const h=allR>EPS?(ctx.group?(ctx.groupQ+uq>0?ctx.H*(ctx.groupR+R)/allR*uq/(ctx.groupQ+uq):0):ctx.H*R/allR):0;const net=C-r.A-r.D;return{q,R,C,h,profit:net-h,total:ctx.otherNet+net-ctx.H,k:div(ctx.H,allR)}}
 function dynamicQty(a,r,t=0,cap=10000){const ctx=context(a,r),pack=r.x.mode==='package',unit=pack?r.cp*r.size:r.c;const test=q=>{const z=trial(ctx,r,pack?r.n:q,pack?q:0);return z.profit+EPS>=t*z.R};if(pack&&test(0))return {qty:0,status:'ok'};if(unit<=EPS)return {qty:null,status:'unreachable'};for(let i=1;i<=cap;i++){if(test(i))return{qty:i,status:'ok'}}return {qty:null,status:'over-limit'}}
 // Minimum whole-ruble price for the selected volume, with dynamic allocation recomputed.
 // A stable floor is the upper crossing: all higher prices must also meet the target.
